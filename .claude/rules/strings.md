@@ -34,7 +34,10 @@ bodies (records).
 
 Everywhere:
 - American English (C-11). No em dashes: a colon, a comma or two sentences.
-  Never the word "AI".
+  Never the word "AI", with one exception (operator 2026-11-20): a product that
+  runs machine learning models may say "AI" in its search and link-preview
+  description (meta, og, twitter) only; the visible page says "machine
+  learning" and names the models.
 - Plain words over internal names. Name things the way the user sees them:
   the motor (never servo, drive or AIM drive in user-facing text; technical
   docs keep precise terms), the machine, the carriage, the rail, the window
