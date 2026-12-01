@@ -1596,7 +1596,15 @@ void MotionArbiter::fillStrip(uint64_t now_us, bool live) {
         // the window, one piece per knot interval. The ticks before t0 are
         // what the last strip planned there, for the oscillator's
         // differences; after a reset, the plan's own start.
-        const uint64_t t0 = std::max(now_us, _now_us());
+        // On the grid of the strip in flight, up to a tick past the clock
+        // (steerTick() takes a strip at its t0): handover() reads that strip
+        // entry for entry. Between entries it reads the steer's chord, off the
+        // plan by up to a dt^2 / 8, a gap no connector closes on the grid.
+        uint64_t t0 = std::max(now_us, _now_us());
+        if (s.n != 0) {
+            const uint64_t ticks = t0 > s.t0_us ? (t0 - s.t0_us + kMotionTickUs - 1) / kMotionTickUs : 0;
+            t0 = s.t0_us + ticks * kMotionTickUs;
+        }
         std::array<float, kOscEdge> before{};
         for (size_t i = 0; i < kOscEdge; ++i) {
             const float at = float(int64_t(t0) - int64_t(s.t0_us)) / float(kMotionTickUs) + float(i);
@@ -1865,7 +1873,7 @@ void MotionArbiter::handover(PlanStrip& s, bool from_rest, uint64_t now_us) {
         le.amax *= share;
         le.jmax *= share;
         const kinetic2::Profile e = kinetic2::Profile::point(gap, 0.0f, t_h, le);
-        if (e.n <= 0) continue;
+        if (e.n < 0) continue;   // n == 0: no gap, nothing to connect
         const uint64_t end = e.end_us();
         if (end > t_last && _engine.isBusy(t_last)) continue;
         for (int k = h; k < n; ++k) {
@@ -2070,8 +2078,14 @@ void MotionArbiter::steerTick(uint64_t now_us, float dt_s) {
                        double(dt_s * 1e3f));
     }
 
+    // A strip of the same trajectory starting past this tick (fillStrip()
+    // puts t0 on the grid of the one in flight) is taken at its t0: before
+    // it, stripAt() would steer its first entry early.
     if (_lock) _lock(true);
-    _steer_strip = _strip_pub;
+    const PlanStrip& pub = _strip_pub;
+    const bool early = pub.t0_us > now_us && _steer_strip.n != 0 && pub.gen == _steer_strip.gen &&
+                       pub.replan == _steer_strip.replan;
+    if (!early) _steer_strip = pub;
     if (_lock) _lock(false);
     const PlanStrip& s = _steer_strip;
     if (s.gen != _seen_gen) {

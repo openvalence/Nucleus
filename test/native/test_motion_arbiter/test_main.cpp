@@ -67,9 +67,14 @@ struct WindowPost {
 };
 WindowPost g_post;
 
+// The planner's solve time: its clock reads land this far past the tick's
+// now, as the board's do, so a refill's strip starts off the last strip's
+// 1 ms grid. Zero (every other case): the strips share one grid.
+uint64_t g_solve_us = 0;
+
 uint64_t testNowUs() {
     g_post.fire(WindowPost::At::clock);
-    return g_now_us;
+    return g_now_us + g_solve_us;
 }
 void testLock(bool hold) {
     if (hold) g_post.fire(WindowPost::At::publish);
@@ -5781,4 +5786,89 @@ TEST_CASE("val-xvq0: an arcade stream started outside the window enters at the j
     CHECK(e.lag_end_us == 0);
     CHECK(e.over == 0);
     CHECK(e.stays_in);
+}
+
+// ---- refills off the grid (the board's solve time) ----------------------------
+// The board's planner reads its clock after the solve, so a refill lands off
+// the 1 ms grid of the strip in flight. Read between its entries that strip is
+// the steer's chord, off the plan by up to a dt^2 / 8: a plan continuous with
+// the trajectory in flight must still join it unchanged, never as a late plan,
+// never refused (operator ruling 2026-10-24: never exclude motion).
+
+namespace {
+
+// One board tick: the planner at the tick with its clock reads solve_us late,
+// then the steer on its own 1 ms timer, after any solve here.
+void boardTick(Rig& r, uint64_t solve_us) {
+    const uint64_t t = g_now_us + 1000;
+    g_now_us = t;
+    g_solve_us = solve_us;
+    planOnly(r);
+    g_solve_us = 0;
+    g_now_us = t + 999;
+    r.emitter.advance(1e-3);
+    steerOnly(r);
+    g_now_us = t;
+}
+
+}  // namespace
+
+TEST_CASE("handover: a refill landing off the strip's grid joins a continuous plan, never a late plan, never refused") {
+    // A fast stroke, then the next segment's refill at each tick of its first
+    // half and at each sub-tick solve time.
+    int refused = 0, late = 0;
+    for (const uint32_t dur_ms : {30u, 45u, 60u, 90u}) {
+        for (int d = 0; d < 12; ++d) {
+            for (uint64_t solve = 50; solve < 1000; solve += 100) {
+                auto r = rig();
+                r->arb.forceHome(250.0f);
+                r->run(1000);
+                for (int i = 0; i < 5; ++i) boardTick(*r, 0);
+                MotionIntent a;
+                a.source = MotionSource::Stream;
+                a.target_mm = 40.0f;
+                a.duration_us = dur_ms * 1000u;
+                a.anchor_us = g_now_us + 20'000;
+                REQUIRE(r->arb.accept(a, g_now_us));
+                for (int i = 0; i < 19 + d; ++i) boardTick(*r, 0);
+                MotionIntent b;
+                b.source = MotionSource::Stream;
+                b.target_mm = 10.0f;
+                b.duration_us = 200'000;
+                b.anchor_us = a.anchor_us + a.duration_us;
+                REQUIRE(r->arb.accept(b, g_now_us));
+                boardTick(*r, solve);
+                for (int i = 0; i < 400; ++i) boardTick(*r, 0);
+                refused += int(r->arb.plansRefused());
+                late += int(r->arb.latePlans());
+            }
+        }
+    }
+    MESSAGE("late plans ", late, ", refused ", refused, " over 480 strokes");
+    CHECK(late == 0);
+    CHECK(refused == 0);
+}
+
+TEST_CASE("handover: a 60 Hz sample stream with every solve landing off the grid steers inside every ceiling") {
+    auto r = rig();
+    r->arb.forceHome(250.0f);
+    r->run(1000);
+    uint32_t lcg = 777;
+    auto rnd = [&] { return (lcg = lcg * 1664525u + 1013904223u) >> 8; };
+    SteerKin k;
+    const uint64_t t_start = g_now_us;
+    for (int i = 0; i < 1500; ++i) {
+        MotionIntent in;
+        in.source = MotionSource::Stream;
+        in.target_mm = 60.0f + 40.0f * std::sin(6.2831853f * 2.5f * float(g_now_us - t_start) * 1e-6f);
+        (void)r->arb.accept(in, g_now_us);
+        for (int t = 0; t < (i % 3 == 2 ? 16 : 17); ++t) {
+            boardTick(*r, 50 + rnd() % 900);
+            k.take(r->emitter);
+        }
+    }
+    MESSAGE("late plans ", r->arb.latePlans(), ", refused ", r->arb.plansRefused());
+    checkKin(k, kInV, kInA, kInJ);
+    CHECK(r->arb.latePlans() == 0);
+    CHECK(r->arb.plansRefused() == 0);
 }

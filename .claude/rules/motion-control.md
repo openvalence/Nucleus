@@ -151,10 +151,14 @@ window is solved at the next sample, and the sampler evaluates it.
   submit from its measured solve and lead, `adaptiveReactUs`), the oscillator and the connector (below) summed, with the
   backstop frame and the limit set it was filled under, so the steer never
   reads the window. A plan change (a submit, a brake, a reset) refills it
-  whole, from the clock after the tick's solve; a tick without one shifts it
+  whole, from the clock after the tick's solve rounded up onto the 1 ms grid
+  of the strip in flight (bd val-ya6n: off that grid, the handover read the
+  old strip's chord between entries, off the plan by up to a dt^2 / 8, as a
+  late plan and refused it at tight ceilings); a tick without one shifts it
   and appends the new tail. The steer (priority 6,
   `MotionArbiter::steerTick()`) copies the strip under the host's lock every
-  tick, interpolates it at now and steers, so a window solve of up to 128 ms
+  tick, keeping the strip in flight until a newer strip of the same
+  trajectory reaches its start, interpolates it at now and steers, so a window solve of up to 128 ms
   on the planner never delays a steer. **Past the strip's end the steer
   plays its TAIL (bd val-cy1g)**: a stop from the state the strip ends in,
   computed and certified at every fill (`certifiedStop()`): the fastest
