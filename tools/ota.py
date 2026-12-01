@@ -70,7 +70,7 @@ def image_version(path):
 
 
 def diag_head(ip, timeout=10.0):
-    """(version, img) from the /diag header, or (None, None) if nothing answered.
+    """(version, img, slot) from the /diag header, or Nones if nothing answered.
 
     The header is '# <hub> <FIRMWARE_VERSION> git=.. slot=.. img=<valid|pending> ..';
     img= is 'valid' once the image bought itself. ?from= past the end returns
@@ -81,9 +81,9 @@ def diag_head(ip, timeout=10.0):
         with urllib.request.urlopen("http://%s/diag?from=4294967295" % ip, timeout=timeout) as r:
             head = r.read().decode("utf-8", "replace").splitlines()[0]
     except Exception:
-        return None, None
-    m = re.match(r"#\s+\S+\s+(\S+)\s.*\bimg=(\w+)", head)
-    return (m.group(1), m.group(2)) if m else (None, None)
+        return None, None, None
+    m = re.match(r"#\s+\S+\s+(\S+)\s.*\bslot=(\S+)\s+img=(\w+)", head)
+    return (m.group(1), m.group(3), m.group(2)) if m else (None, None, None)
 
 
 def http(method, url, timeout=10.0, data=None, headers=None):
@@ -136,6 +136,10 @@ def post_image(ip, image, token, rid, timeout):
             return r.status, r.read().decode("utf-8", "replace"), time.time() - t0, len(body)
     except urllib.error.HTTPError as e:
         return e.code, e.read().decode("utf-8", "replace"), time.time() - t0, len(body)
+    except (TimeoutError, OSError) as e:
+        # The reply can be lost when the board restarts into the new image
+        # before it flushes; the slot check below is the evidence either way.
+        return None, str(e), time.time() - t0, len(body)
 
 
 def latest_artifact():
@@ -188,7 +192,9 @@ def main():
     if args.dry_run:
         print("dry run : image matches, nothing sent")
         return 0
-    before, _ = diag_head(args.ip)
+    # The slot, not the version, marks the new image: a same-version redeploy
+    # boots the other slot.
+    before, _, before_slot = diag_head(args.ip)
     print("running : %s" % (before or "<no answer>"))
 
     token, rid = None, None
@@ -211,7 +217,9 @@ def main():
     print("POST /ota -> %s in %.1f s (%.0f kB/s)" % (status, secs, sent / 1024.0 / max(secs, 1e-3)))
     for line in body.strip().splitlines():
         print("  %s" % line)
-    if status != 200:
+    if status is None:
+        print("no reply to the upload; checking whether the board booted a new slot")
+    elif status != 200:
         return 1
 
     # The board reboots into a PENDING_VERIFY image, so a new version answering
@@ -223,8 +231,8 @@ def main():
     seen = None
     while time.time() < deadline:
         time.sleep(3.0)
-        now, img = diag_head(args.ip)
-        if not now or now == before:
+        now, img, slot = diag_head(args.ip)
+        if not now or slot == before_slot:
             continue
         if seen != now:
             seen = now
@@ -235,7 +243,7 @@ def main():
                 print("FAIL: expected %s" % args.expect)
                 return 1
             return 0
-    back, img = diag_head(args.ip)
+    back, img, _ = diag_head(args.ip)
     print("FAIL: %s after %.0f s, img=%s -- the image never bought itself"
           % (back or "<no answer>", args.wait, img))
     return 1
