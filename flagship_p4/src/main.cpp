@@ -29,6 +29,7 @@
 #include <esp_netif.h>
 #include <esp_timer.h>
 #include <esp_hosted.h>
+#include <esp_hosted_event.h>
 #include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -152,6 +153,11 @@ static bool wifi_up(bool joinSaved, bool radios) {
     // esp_hosted 2.x does not self-start under esp_wifi_init: bring the SDIO
     // transport up, connect to the slave, and read its firmware version. That
     // version line is the evidence the C6 carries the hosted slave image.
+    // Before the transport starts: with RESTART_ON_FAILURE off
+    // (sdkconfig.defaults) this event is the only word that the link died.
+    esp_event_handler_register(
+        ESP_HOSTED_EVENT, ESP_HOSTED_EVENT_TRANSPORT_FAILURE,
+        [](void*, esp_event_base_t, int32_t, void*) { valence::hubRadioLinkLost(); }, nullptr);
     const int64_t t0 = esp_timer_get_time();
     int rc = esp_hosted_init();
     printf("C6 link init: %d in %.0f ms\n", rc, (esp_timer_get_time() - t0) / 1000.0);

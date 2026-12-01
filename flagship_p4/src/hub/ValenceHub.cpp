@@ -235,6 +235,8 @@ HubBox* g_box = nullptr;
 BleFramePipe* g_blePipe = nullptr;
 // The event loop task writes it, the hub task reads it.
 std::atomic<bool> g_stationUp{false};
+// hubRadioLinkLost(): set from esp_hosted's event task, read by the hub task.
+std::atomic<bool> g_radioLost{false};
 std::atomic<uint8_t> g_netLook{uint8_t(linkmode::NetLook::joining)};
 // hubBegin()'s word, then hub task only: the WS listener runs.
 bool g_wsUp = false;
@@ -349,17 +351,20 @@ void saveNext(linkmode::Next next) {
 // blocks on NVS and the delay lets the GOODBYEs and the log line leave over
 // the C6, which is acceptable here and nowhere else because nothing on this
 // task runs after it. Held writes of an OTA in flight are written too: the
-// transfer dies with the boot anyway.
-[[noreturn]] void rebootNow(uint32_t nowMs, const char* why, linkmode::Next next) {
+// transfer dies with the boot anyway. `radioUp` false (the C6 link is dead)
+// skips the WebSocket and BLE GOODBYEs: a send there can block on the link.
+[[noreturn]] void rebootNow(uint32_t nowMs, const char* why, linkmode::Next next, bool radioUp = true) {
     if (next != linkmode::Next::none) saveNext(next);
     g_persistDue |= g_box->device.takePendingPersist();
     if (g_persistDue != 0) persistDue();
     if (g_box->trust.flush(g_box->hub->pairing(), g_nvs, nowMs) & kTrustLedgerFailed)
         GLOGW(kTag, "paired-device list change not saved before the reboot");
     otaBuy(false, true);
-    g_box->port.goodbyeAll(NackCode::REBOOTING);
+    if (radioUp) {
+        g_box->port.goodbyeAll(NackCode::REBOOTING);
+        g_box->blePort.goodbye(NackCode::REBOOTING);
+    }
     g_box->serial.goodbye(NackCode::REBOOTING);
-    g_box->blePort.goodbye(NackCode::REBOOTING);
     GLOGW(kTag, "rebooting: %s", why);
     geiger::drainToSinks();
     vTaskDelay(pdMS_TO_TICKS(200));
@@ -521,12 +526,15 @@ void hubTask(void*) {
         // with that transfer. A
         // successful update reboots before the hold drains, so a change made
         // DURING an update does not survive it; one made before it does.
+        if (g_radioLost.load(std::memory_order_acquire)) g_box->device.beginRadioReboot(nowMs);
         g_persistDue |= g_box->device.tick(nowMs);
         phase.mark("device.tick");
         if (g_box->device.rebootDue()) {
+            if (g_box->device.rebootForRadio())
+                rebootNow(nowMs, "radio module not responding", linkmode::Next::none, false);
             if (g_box->device.rebootIntoConfig())
                 rebootNow(nowMs, "config-mode gesture", linkmode::Next::config_gesture);
-            rebootNow(nowMs, "HOME hold", linkmode::Next::none);
+            rebootNow(nowMs, "HOME hold", linkmode::Next::none, !g_radioLost.load(std::memory_order_acquire));
         }
         if (g_persistDue != 0 && !g_flashHeld) persistDue();
         phase.mark("persistDue");
@@ -603,6 +611,8 @@ linkmode::Next hubTakeNext() {
 void hubSetLinkRssi(int8_t rssi) {
     if (g_box) g_box->device.setLinkRssi(rssi);
 }
+
+void hubRadioLinkLost() { g_radioLost.store(true, std::memory_order_release); }
 
 HubCensus hubCensus() {
     HubCensus c{};

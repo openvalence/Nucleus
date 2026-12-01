@@ -2,6 +2,21 @@
 
 Newest first. Each entry has two parts: what you will notice, and what changed in the code. Release images are published as prereleases on the web flasher (https://openvalence.org/flash/); versions are the `FIRMWARE_VERSION` builds (`flagship_p4/src/hub/valence_config.h`), with `-p4hub` on release images and `-p4hub-bench` on bench images.
 
+## 0.1.87 (2026-12-01)
+
+### For users
+
+- **Fewer pauses in streamed motion.** The machine sometimes refused a new plan that matched the motion in flight, then braked to a stop. The new plan now joins the motion in flight.
+- **The machine brakes before it restarts for the radio module.** When the radio module (Wi-Fi and Bluetooth) stops responding, the machine pauses motion, brakes to rest in at most 2 seconds, then restarts. Connected apps get no restart notice first. Before, it restarted at once, in the middle of a stroke. The E-stop does not latch. The log lines read "radio module not responding".
+- **The catalog does not change.** Phosphor keeps its cached copy.
+
+### Technical
+
+- `MotionArbiter::fillStrip()` starts a refill at the clock after the solve rounded up onto the 1 ms grid of the strip in flight; `steerTick()` keeps the strip in flight until a newer strip of the same generation and replan reaches its t0; `handover()` accepts a connector of zero length (`Profile::point()` n == 0 for an exact zero gap). Off the grid, the handover read the old strip's chord between entries, off the plan by up to a dt^2 / 8, as a late plan, and refused it at tight ceilings (bd val-ya6n). `test_motion_arbiter` gains two cases, a refill off the grid and a 60 Hz stream off the grid, which fail without the fix (90 late plans, 6 refused; accel 122,213 against 105,100 mm/s^2, jerk 5.1e7 against 2.12e7 mm/s^3). `motion-control.md` states the grid.
+- `CONFIG_ESP_HOSTED_TRANSPORT_RESTART_ON_FAILURE=n`. `main.cpp` registers `ESP_HOSTED_EVENT_TRANSPORT_FAILURE`, which calls `hubRadioLinkLost()`: an atomic flag, set on esp_hosted's event task and read by the hub task (T5). `ValenceDevice::beginRadioReboot()` pauses motion and takes the HOME hold's brake (`kRebootBrakeMs`, 2000 ms), then `rebootNow()` skips the WebSocket and BLE GOODBYEs, whose sends can block on the dead link. No ESTOP (bd val-fxcb; the C6 slave image is the lead cause, val-9u0.1).
+- `tools/ota.py` judges a deploy by the slot change, so a redeploy at the same version counts; a lost upload reply is unknown, and the slot check decides.
+- FIRMWARE_VERSION 0.1.87; no catalog string changed.
+
 ## 0.1.86 (2026-11-02)
 
 ### For users

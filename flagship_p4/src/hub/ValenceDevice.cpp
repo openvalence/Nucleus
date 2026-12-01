@@ -2233,10 +2233,14 @@ void ValenceDevice::serviceButtons(uint32_t nowMs) {
     const MotionCensus mo = motionCensus();
     const bool atRest = !mo.busy && mo.step_q8 == 0;
     if (!atRest && int32_t(nowMs - _rebootBrakeUntilMs) < 0) return;
+    _reboot = Reboot::due;
+    if (_rebootForRadio) {
+        GLOGW(kTag, "radio module not responding: %s, restarting", atRest ? "at rest" : "brake timed out");
+        return;
+    }
     // The ESTOP is the power cut and the clients' truth before the GOODBYE:
     // the hub's own initiation, at its highest tier, like the fault latch.
     if (!_hub->estopLatched()) _hub->latchEstop(safety_causes::user, uint8_t(AccessLevel::configure));
-    _reboot = Reboot::due;
     GLOGW(kTag, "HOME hold: %s, motor power cut, rebooting", atRest ? "at rest" : "brake timed out");
 }
 
@@ -2354,6 +2358,15 @@ void ValenceDevice::homeFromButton() {
 // to ESTOP, when the brake is done (serviceButtons()).
 void ValenceDevice::beginReboot(uint32_t nowMs) {
     GLOGW(kTag, "HOME hold: graceful reboot: braking, then ESTOP, telling clients, saving settings, restart");
+    motionPause(true);
+    _reboot = Reboot::braking;
+    _rebootBrakeUntilMs = nowMs + kRebootBrakeMs;
+}
+
+void ValenceDevice::beginRadioReboot(uint32_t nowMs) {
+    if (_reboot != Reboot::none) return;   // a HOME hold or config reboot already under way keeps its path
+    _rebootForRadio = true;
+    GLOGW(kTag, "radio module not responding: braking to rest, then restarting");
     motionPause(true);
     _reboot = Reboot::braking;
     _rebootBrakeUntilMs = nowMs + kRebootBrakeMs;

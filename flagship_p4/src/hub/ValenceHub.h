@@ -119,6 +119,11 @@ uint8_t hubPairLook();
 // 5 s liveness loop, a task with nothing to starve.
 void hubSetLinkRssi(int8_t rssi);
 
+// Any task, any time (esp_hosted's transport-failure event): the SDIO link to
+// the C6 is dead. The hub task brakes motion to rest, then restarts without
+// GOODBYEs (they would go out over the dead link). Never latches ESTOP.
+void hubRadioLinkLost();
+
 namespace selfcheck { struct LedgerBoot; }
 // The trust ledger as hubBegin() loaded it, for the boot self-check
 // (SelfCheck.h judgeTrustLedger). app_main only, after hubBegin(): written

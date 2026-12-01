@@ -72,6 +72,9 @@ CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D0_SLOT_1=45
 CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D1_4BIT_BUS_SLOT_1=46
 CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D2_4BIT_BUS_SLOT_1=47
 CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D3_4BIT_BUS_SLOT_1=48
+# A dead C6 link must not reset the P4 mid-stroke: the hub brakes to rest,
+# then restarts (hubRadioLinkLost(), bd val-fxcb). Do not turn this back on.
+CONFIG_ESP_HOSTED_TRANSPORT_RESTART_ON_FAILURE=n
 
 # BLE GATT (SPEC 13.4) over the C6's controller: the NimBLE host runs here
 # and reaches the controller as Hosted HCI (VHCI) on the same SDIO link. The

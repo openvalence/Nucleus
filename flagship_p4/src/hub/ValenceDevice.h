@@ -188,6 +188,12 @@ public:
     // clears.
     bool rebootDue() const { return _reboot == Reboot::due; }
     bool rebootIntoConfig() const { return _rebootIntoConfig; }
+    // Hub task, every tick while the C6 link is dead (hubRadioLinkLost()):
+    // the HOME hold's brake, then rebootDue() with rebootForRadio(), and no
+    // ESTOP (a firmware fault never latches it). Repeat calls, and calls
+    // while another reboot is under way, do nothing.
+    void beginRadioReboot(uint32_t nowMs);
+    bool rebootForRadio() const { return _rebootForRadio; }
     // Any task: the PAIR control's look, refreshed every tick().
     PairLook pairLook() const { return PairLook(_pairLook.load(std::memory_order_relaxed)); }
     // The kPersist* bits armed and not yet due, disarmed: a planned reboot
@@ -406,6 +412,7 @@ private:
     Reboot _reboot = Reboot::none;
     uint32_t _rebootBrakeUntilMs = 0;
     bool _rebootIntoConfig = false;
+    bool _rebootForRadio = false;
     // PAIR: a refused or demoting gesture's look and when it ends.
     PairLook _pairFlash = PairLook::quiet;
     uint32_t _pairFlashUntilMs = 0;
