@@ -273,9 +273,19 @@ window is solved at the next sample, and the sampler evaluates it.
   trim (PieceOverCeiling). Free knots render by `smoothness` (0x1122, Kinetic
   `handles.hpp`). Amplitude is the one quantity a ceiling may shape; this is
   the operator-ratified exception (2026-09-02) to "ceilings are clamps, never
-  targets". A run of samples renders as one fastest legal move to rest on the
-  newest, stretched, never trimmed; a run whose move leaves the window renders
-  as knots, which trim (Kinetic `solver.hpp` chaseRun). A jog is a HARD knot,
+  targets". A run of samples renders as one legal move to rest on the newest,
+  stretched, never trimmed, PACED TO THE SENDER'S CADENCE (operator ruling
+  2026-12-03, Kinetic kin-41e): a run of two or more pending samples takes at
+  least two of its mean sample periods, never past the newest's time, so
+  consecutive samples render as one pass near the sender's speed at about one
+  period more lag; a lone pending sample (the first after a quiet gap, or a
+  grant latency, `sampleLatencyUs()`, under one period) is the fastest legal
+  move. A run whose move leaves the window renders as knots, which trim
+  (Kinetic `solver.hpp` chaseRun) [verified 2026-12-03 -- Kinetic test_kinetic2 at
+  bcc612b, a 0.8 Hz 35 mm sine as 50 Hz samples at 61 ms latency: peak 174.7
+  mm/s against the sine's 176 (395 before), lag 37.9 ms (19 before); pio
+  test -e native against it, NUCLEUS_KINETIC_UNPINNED, 35 suites passed,
+  kinetic_trace.json byte-identical]. A jog is a HARD knot,
   the fastest move to rest, stretched, never trimmed: a jog that lands short
   is a wrong answer.
 - **One activity clock (operator ruling 2026-09-02).** Every "is the stream
