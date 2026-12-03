@@ -2,6 +2,16 @@
 
 Newest first. Each entry has two parts: what you will notice, and what changed in the code. Release images are published as prereleases on the web flasher (https://openvalence.org/flash/); versions are the `FIRMWARE_VERSION` builds (`flagship_p4/src/hub/valence_config.h`), with `-p4hub` on release images and `-p4hub-bench` on bench images.
 
+## Unreleased
+
+### For users
+
+- **A machine in config mode now says why it stopped.** Config mode serves the device log, so Phosphor shows the E-stop cause (and later join and radio lines) in setup, and a client that connects after the fault still gets the last 32 lines.
+
+### Technical
+
+- `isProvisioningEntry()` (`ValenceCatalog.h`) adds the log channel 0x0008, iff the full catalog declares it (val-qunh; Valence RFC-126 drafted, SPEC 13.4.1 closes its list until it lands). The entry is the full catalog's, byte for byte. Provisioning catalog 3,460 B -> 3,542 B (+82 B), etag `91af17263bd1d716` -> `2445f0032ef46900` (T11: catalog membership is wire bytes). The full catalog and its etag do not move. `valence.pin` unchanged (0x0008 is in the registry). Test: `test_valence_device` VD-PROV-LOG.
+
 ## 0.1.87 (2026-12-01)
 
 ### For users
