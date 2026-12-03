@@ -213,6 +213,7 @@ public:
     int echoes = 0;
     IntentValueMap lastEcho{};
     std::vector<EventMsg> anomalyEvents;   // 0x4100, decoded
+    std::vector<std::string> logLines;     // 0x0008 message bodies, copied
 
     void onStateChange(ClientSessionState) override {}
     void onState(uint16_t channel_id, uint16_t, std::span<const std::byte> payload) override {
@@ -230,6 +231,14 @@ public:
     std::optional<AccessLevel> granted;   // the last PAIR_GRANT's tier
     void onPairGrant(std::span<const std::byte>, AccessLevel roles) override { granted = roles; }
     void onEvent(uint16_t channel_id, std::span<const std::byte> payload) override {
+        if (channel_id == channels::log) {
+            const auto ev = decodeEvent(payload);
+            REQUIRE(ev.isOk());
+            for (uint8_t i = 0; i < ev.value().body_count; ++i)
+                if (ev.value().body[i].key == log_body::message)
+                    logLines.emplace_back(ev.value().body[i].value.tstr_val);
+            return;
+        }
         if (channel_id != ch::motion_anomaly) return;
         const auto ev = decodeEvent(payload);
         REQUIRE(ev.isOk());
@@ -3809,7 +3818,8 @@ TEST_CASE("VD-PROV-CAT: config mode's catalog is exactly the members, byte for b
     REQUIRE(buildProvisioningCatalog(*prov, *full));
 
     const std::vector<uint16_t> want = {channels::catalog,          channels::safety,
-                                        channels::safety_intents,   channels::safety_events,
+                                        channels::safety_intents,   channels::log,
+                                        channels::safety_events,
                                         channels::provisioning,     net::draft::ch_networks,
                                         net::draft::ch_network_names, net::draft::ch_visible_networks,
                                         net::draft::ch_visible_networks_more};
@@ -3837,8 +3847,10 @@ TEST_CASE("VD-PROV-CAT: config mode's catalog is exactly the members, byte for b
     CHECK(fullTag != provTag);
     const size_t provBytes = encodeCatalog(*prov, scratch);
     CHECK(provBytes > 0);
-    CHECK(provBytes < 4500);   // SPEC 13.4.1: about 2.8 KB, a short BLE download
-    MESSAGE("provisioning catalog: " << provBytes << " B");
+    CHECK(provBytes < 4500);   // SPEC 13.4.1: a short BLE download
+    char etagHex[17] = {};
+    for (size_t i = 0; i < 8; ++i) snprintf(etagHex + 2 * i, 3, "%02x", unsigned(provTag[i]));
+    MESSAGE("provisioning catalog: " << provBytes << " B, etag " << etagHex);
 }
 
 // Heap, not stack: the hub and the client are hundreds of KB together.
@@ -3877,6 +3889,44 @@ TEST_CASE("VD-PROV-CAT-2: a hub over the provisioning catalog serves a session t
         r->client->update(g_clock.nowUs());
     }
     CHECK(r->client->state() == ClientSessionState::LIVE);
+}
+
+TEST_CASE("VD-PROV-LOG: config mode serves the log channel, a GLOG line reaches a subscribed client and replays to a later one") {
+    auto r = std::make_unique<ProvRig>();
+    REQUIRE(buildValenceCatalog(r->full, boardFeatures()));
+    REQUIRE(buildProvisioningCatalog(r->prov, r->full));
+    CHECK(r->prov.find(channels::log) != nullptr);
+    r->hub.emplace(r->prov, g_clock, r->hubRng, r->device);
+    r->device.attach(*r->hub, r->prov);
+    r->link.emplace(g_clock, r->hubRng);
+    REQUIRE(r->hub->attachTransport(r->link->endpointA()));
+    ClientIdentity id;
+    id.instance_id.fill(std::byte{0x34});
+    id.hasToken = false;
+    id.client_kind = "native-test";
+    id.client_name = "provlog";
+    r->client.emplace(id, r->link->endpointB(), g_clock, r->clientRng, r->del);
+    REQUIRE(r->client->connect());
+    const auto spin = [&](int n) {
+        for (int i = 0; i < n; ++i) {
+            g_clock.advanceUs(5000);
+            r->hub->update(g_clock.nowUs());
+            r->device.tick(uint32_t(g_clock.nowUs() / 1000));
+            r->client->update(g_clock.nowUs());
+        }
+    };
+    for (int i = 0; i < 2000 && r->client->state() != ClientSessionState::LIVE; ++i) spin(1);
+    REQUIRE(r->client->state() == ClientSessionState::LIVE);
+
+    CHECK(r->hub->publishLog(5, "estop", "estop latched: operator pressed the E-stop"));   // before any subscriber: the ring holds it
+    REQUIRE(r->client->subscribe(channels::log, 0.0f, Priority::background));
+    spin(400);
+    REQUIRE(r->del.logLines.size() == 1);   // the ring's replay
+    CHECK(r->del.logLines[0] == "estop latched: operator pressed the E-stop");
+    CHECK(r->hub->publishLog(3, "wifi", "join failed"));
+    spin(400);
+    REQUIRE(r->del.logLines.size() == 2);
+    CHECK(r->del.logLines[1] == "join failed");
 }
 
 // ---- the config-mode gesture (SPEC 13.4.1, device-defined) --------------------------

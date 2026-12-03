@@ -2710,11 +2710,13 @@ inline bool buildValenceCatalog(valence::Catalog32& c, DeviceFeatures feat = {})
     return c.ok();
 }
 
-// SPEC §13.4.1 (RFC-121): the provisioning catalog's members. The optional
-// ones (0x0017-0x001A) are members iff the full catalog declares them.
+// SPEC §13.4.1 (RFC-126): the provisioning catalog's members. The optional
+// ones (the log 0x0008 and 0x0017-0x001A) are members iff the full catalog
+// declares them. The log is what carries an ESTOP's cause to a configure client.
 constexpr bool isProvisioningEntry(uint16_t id) {
     return id == valence::channels::catalog || id == valence::channels::safety ||
-           id == valence::channels::safety_intents || id == valence::channels::safety_events ||
+           id == valence::channels::safety_intents || id == valence::channels::log ||
+           id == valence::channels::safety_events ||
            id == valence::channels::provisioning ||
            (id >= valence::net::draft::ch_networks && id <= valence::net::draft::ch_visible_networks_more);
 }
