@@ -12,6 +12,7 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -3635,6 +3636,41 @@ TEST_CASE("expect: the quiet release with the last knot pending re-solves it to 
     s->arb.releaseRail(MotionSource::Stream);
     s->run(1000);
     CHECK(s->arb.expectUntil() == 0);
+}
+
+TEST_CASE("expect: a free knot after a span longer than the quiet window still passes moving (bd val-t1y8)") {
+    // Same-direction spans, the middle one 600 ms (over the 500 ms window),
+    // each sent 125 ms ahead of its start. The expectation counted from
+    // arrival ends before the long span's knot; the successor arriving a lead
+    // ahead of it re-solves the knot through, so senders declare no rest
+    // before a long span.
+    constexpr std::array<uint32_t, 5> kSpans = {100'000, 100'000, 600'000, 100'000, 100'000};
+    auto r = streamRig();
+    const uint64_t t0 = g_now_us + 200'000;
+    uint64_t start = t0, knot_us = 0;
+    float target = 50.0f, at_knot = -1.0f;
+    size_t next = 0;
+    while (g_now_us < t0 + 1'500'000) {
+        if (next < kSpans.size() && start <= g_now_us + 125'000) {
+            target += kStepMm * float(kSpans[next]) / float(kSpanUs);
+            MotionIntent in;
+            in.source = MotionSource::Stream;
+            in.target_mm = target;
+            in.duration_us = kSpans[next];
+            in.anchor_us = start;
+            in.supersede = true;
+            in.expect_us = kQuietUs;
+            REQUIRE(r->arb.accept(in, g_now_us));
+            if (next == 2) knot_us = start + kSpans[next];
+            start += kSpans[next++];
+            continue;
+        }
+        r->run(1000);
+        if (g_now_us == knot_us) at_knot = r->census().velocity_mm_s;
+    }
+    MESSAGE("at the long span's knot: ", at_knot / kChord, " of the chord");
+    CHECK(at_knot >= 0.8f * kChord);
+    CHECK(r->census().rejected == 0);
 }
 
 TEST_CASE("expect: PAUSE, ESTOP, a jog and a sample end it; a Stream segment without expect_us sets none") {
