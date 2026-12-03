@@ -198,3 +198,11 @@ CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 # image whose hub stops ticking resets inside TIMEOUT_S and the bootloader --
 # which has not been told the image is good -- brings the previous slot back.
 CONFIG_ESP_TASK_WDT_PANIC=y
+
+# Panic state to flash (bd val-uopp): an ELF core dump into partitions.csv's
+# coredump partition, read over USB with esp-coredump. A board whose table
+# predates that partition logs "No core dump partition found!" at boot and
+# runs; the table arrives only by a USB flash (build-test-deploy.md).
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
+# CONFIG_ESP_COREDUMP_ENABLE_TO_NONE is not set
+CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
