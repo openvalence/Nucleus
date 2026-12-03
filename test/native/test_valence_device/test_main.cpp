@@ -487,14 +487,14 @@ TEST_CASE("VD-02: a move refused for motor power carries the reason on the NACK"
     CHECK(rig->del.nacks[2].detail == "motor power off: tripped by a hardware kill");
     CHECK(rig->del.nacks[2].detail.size() <= limits::nack_detail_max_bytes);
 
-    // A later refusal that gives no reason must not carry the stale one.
+    // A later refusal carries its own reason, never the stale one.
     g_census.motor_on = g_census.power_gate = true;
     g_census.homed = false;
     REQUIRE(rig->client->sendIntent(ch::move, moveTo(10.0f)).has_value());
     rig->step();
     REQUIRE(rig->del.nacks.size() == 4);
     CHECK(rig->del.nacks[3].code == NackCode::NOT_HOMED);
-    CHECK(rig->del.nacks[3].detail.empty());
+    CHECK(rig->del.nacks[3].detail == "not homed: home first");
 }
 
 // ---- RFC-095: the dwells on the wire --------------------------------------------
@@ -599,6 +599,41 @@ TEST_CASE("VD-05: unpowered, a return with travel left is refused with the motor
     rig->step();
     CHECK(rig->del.nacks.size() == 1);
     CHECK_FALSE(overrideLatched(*rig));
+}
+
+// ---- Valence RFC-127: unhomed admits only the home verb and force_home ---------
+
+TEST_CASE("VD-UNHOMED: override and RETURN are refused NOT_HOMED; the hub's override follows the arbiter's drop") {
+    auto rig = std::make_unique<Rig>();
+    g_census.homed = false;
+    REQUIRE(rig->client->sendIntent(channels::safety_intents, safetyOp(safety_ops::override)).has_value());
+    rig->step();
+    REQUIRE(rig->del.nacks.size() == 1);
+    CHECK(rig->del.nacks[0].code == NackCode::NOT_HOMED);
+    CHECK(rig->del.nacks[0].detail == "not homed: home first");
+    CHECK(rig->del.nacks[0].detail.size() <= limits::nack_detail_max_bytes);
+    CHECK_FALSE(overrideLatched(*rig));
+    REQUIRE(rig->client->sendIntent(channels::safety_intents, safetyOp(safety_ops::return_op)).has_value());
+    rig->step();
+    REQUIRE(rig->del.nacks.size() == 2);
+    CHECK(rig->del.nacks[1].code == NackCode::NOT_HOMED);
+    CHECK(rig->del.nacks[1].detail == "not homed: home first");
+
+    // Latched homed, then a power loss unhomes: the hub's bit holds while the
+    // arbiter holds its latch, and drops with it; plain PAUSE stays.
+    g_census.homed = true;
+    REQUIRE(rig->client->sendIntent(channels::safety_intents, safetyOp(safety_ops::override)).has_value());
+    rig->step();
+    REQUIRE(overrideLatched(*rig));
+    g_census.homed = false;
+    g_census.override_mode = true;
+    rig->step();
+    CHECK(overrideLatched(*rig));
+    g_census.override_mode = false;
+    rig->step();
+    CHECK_FALSE(overrideLatched(*rig));
+    CHECK(rig->hub->pauseLatched());
+    CHECK(rig->del.nacks.size() == 2);
 }
 
 // RFC-102 (SPEC 4.5, 6.3): an op the hub does not implement is refused, never

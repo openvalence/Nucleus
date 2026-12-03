@@ -100,6 +100,17 @@ approach searches `kHomeSearchRailMm` (`MAX_RAIL_MM`, configValid's 2000 mm
 max_rail bound) and the cycle's deadline is `homeCycleS()` of it, so a
 completed home's measurement is max_rail and no user value caps the search.
 
+**Unhomed admits only the home verb (operator ruling 2026-12-03, bd
+val-6kgp, Valence RFC-127).** `accept()` refuses every intent while
+unhomed, the jog and the jog under override included; home op 1 and
+force_home (motor-off testing) are the only ways out. The sensorless sweep
+homes from anywhere, so there is no push-to-home. `returnToPause()` answers
+`unhomed`, and the planner drops override once the machine is unhomed with
+the power gate open, so a power loss under override comes back as plain
+PAUSE. The hub refuses the jog, override and RETURN NOT_HOMED before the
+arbiter sees them (`ValenceDevice.cpp`, `kDetailNotHomed`). Every image
+boots unhomed; no home is faked or remembered.
+
 **An ESTOP is the operator's hand or a local hardware fault, never the motor
 pulling current (operator rulings 2026-10-30, bd val-4fgu).** The motor is
 closed loop, so a jam is not an ESTOP; a short is left to the hardware that

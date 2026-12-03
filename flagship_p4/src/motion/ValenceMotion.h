@@ -38,8 +38,8 @@ inline constexpr uint8_t kAnomalyKinds = 7;
 // The value is the SPEC 11.4 source id the hub publishes on control-owner, and
 // the hub library reports ids 0..3 only: a fifth source needs a Valence change.
 enum class MotionSource : uint8_t {
-    Manual = 0,   // operator-driven, the jog: jog ceilings, bypasses homed;
-                  // under PAUSE only with override (SPEC 11.1)
+    Manual = 0,   // operator-driven, the jog: jog ceilings, homed only (Valence
+                  // RFC-127); under PAUSE only with override (SPEC 11.1)
     Stream = 1,   // machine-driven: input ceilings, every gate applies
     Pattern = 2,  // machine-driven, the classic generator: gated and clamped as
                   // Stream is, but never counted as the live stream (0x1100)
@@ -379,6 +379,8 @@ enum class ReturnStart : uint8_t {
                  // and returns counted on the spot
     unpowered,   // unpowered and away from the paused position: refused,
                  // override still latched
+    unhomed,     // refused: unhomed admits only the home verb (Valence
+                 // RFC-127); the planner drops override on its next tick
 };
 // What a home request did (MotionArbiter::home()).
 enum class HomeStart : uint8_t {

@@ -801,7 +801,9 @@ public:
     void pause(bool on);
     // SPEC 11.1 OVERRIDE: latches PAUSE first (override never exists without
     // it), then hands the rail to the operator: a Manual intent is the one
-    // motion accepted, at the jog set, anywhere on the rail. ESTOP drops it.
+    // motion accepted, at the jog set, anywhere on the rail. ESTOP drops it,
+    // and so does the planner once the machine is unhomed (Valence RFC-127:
+    // the hub refuses override unhomed, so only an unhome under it gets there).
     void override();
     // SPEC 11.1 RETURN: the planner plans a jog-set move back to where the
     // pause brought the machine to rest; on arrival override drops and
@@ -809,7 +811,8 @@ public:
     // without override. With the power gate shut nothing can render, so it is
     // decided here, on the calling task: a carriage already within one step
     // of the paused position has arrived (override drops, returns() counts);
-    // one further away is refused `unpowered` and override holds.
+    // one further away is refused `unpowered` and override holds. Unhomed it
+    // is refused `unhomed` (Valence RFC-127).
     ReturnStart returnToPause();
     // SPEC 11.4, RFC-093: the classic and advanced generators are two sources
     // that never share the rail. A generator's start acquires it: true when
@@ -844,8 +847,10 @@ public:
     void unhome();
     // The hub's first-run record (RFC-079 setup, StoredState.h): false until
     // the owner has written every required setup field once. False refuses
-    // Stream and Pattern; Manual still moves, exactly as unhomed, because an
-    // owner commissioning a machine must be able to move it. Boots false.
+    // Stream and Pattern; Manual still moves once homed, because an owner
+    // commissioning a machine must be able to jog it. Unhomed refuses every
+    // intent, Manual included: the home verb and force_home are the only
+    // ways out (Valence RFC-127, bd val-6kgp). Boots false.
     void setCommissioned(bool on) { _commissioned.store(on); }
     void setJogLimits(float v, float a) { _jog_v = v; _jog_a = a; }
     // RFC-088 (SPEC 9.6): with the flip on, position 0 is the far end. Every
