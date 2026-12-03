@@ -103,6 +103,7 @@ constexpr const char* kDetailEstop = "e-stop latched";
 constexpr const char* kDetailPaused = "paused";
 constexpr const char* kDetailReturning = "returning to the paused position";
 constexpr const char* kDetailPastStroke = "window past the measured stroke";
+constexpr const char* kDetailNotHomed = "not homed: home first";
 
 // 0x4100's ceiling: a burst of this many anomaly events, then one per
 // kAnomalyEventMs. A planner in trouble records anomalies at its plan rate,
@@ -1396,11 +1397,9 @@ void ValenceDevice::publishOscillator(const MotionCensus& mo, bool force) {
 }
 
 // ---- 0x3100 move, the jog ------------------------------------------------------
-// MANUAL source: the wire operator is the one driving. The arbiter lets a
-// Manual intent through an unhomed machine (the push-to-home case a local
-// button would use); this board has no such button, so the WIRE door is
-// gated on homed here. force_home is that door (operator ruling
-// 2026-09-21), and a refusal carries its reason rather than a count.
+// MANUAL source: the wire operator is the one driving. Unhomed it is refused
+// NOT_HOMED, under override too: the home verb and force_home are the only
+// ways out (Valence RFC-127, bd val-6kgp; the arbiter holds the same gate).
 // SPEC 11.4: a jog never takes the rail from a source. Without override it is
 // refused SOURCE_CONFLICT while the stream or the generator owns the rail; the
 // hub has already admitted it under PAUSE only with override latched.
@@ -1408,7 +1407,7 @@ Ret ValenceDevice::applyMove(const IntentValueMap& requested) {
     const MotionCensus c = motionCensus();
     if (c.estop) return refuse(NackCode::ESTOP_ACTIVE, kDetailEstop);
     if (!c.power_gate) return refuseUnpowered("move");
-    if (!c.homed) return Ret::err(NackCode::NOT_HOMED);
+    if (!c.homed) return refuse(NackCode::NOT_HOMED, kDetailNotHomed);
     const bool overrideOn = _hub != nullptr &&
                             (_hub->safetyModes() & safety_mode_bits::OVERRIDE) != 0;
     if (!overrideOn && railOwned()) return Ret::err(NackCode::SOURCE_CONFLICT);
@@ -1550,17 +1549,24 @@ bool ValenceDevice::admitsUnderPause(uint16_t channel_id, const IntentValueMap& 
 Ret ValenceDevice::applySafety(const IntentValueMap& requested) {
     const uint64_t op = fieldU64(findField(requested, 1), 0);
     switch (op) {
-        case safety_ops::override:
+        case safety_ops::override: {
             // The rail is the operator's from here; the suspended source stays
             // suspended, so hand and stream never command position at once.
-            // ESTOP drops override, so it is never latched under one.
-            if (motionCensus().estop) return refuse(NackCode::ESTOP_ACTIVE, kDetailEstop);
+            // ESTOP drops override, so it is never latched under one. Unhomed
+            // there is no jog to hand over (Valence RFC-127).
+            const MotionCensus c = motionCensus();
+            if (c.estop) return refuse(NackCode::ESTOP_ACTIVE, kDetailEstop);
+            if (!c.homed) return refuse(NackCode::NOT_HOMED, kDetailNotHomed);
             motionOverride();
             GLOGW(kTag, "OVERRIDE: PAUSE held, the rail is the operator's, jog enabled");
             break;
+        }
         case safety_ops::return_op: {
             const MotionCensus c = motionCensus();
             if (c.estop) return refuse(NackCode::ESTOP_ACTIVE, kDetailEstop);
+            // Unhomed the paused position means nothing (Valence RFC-127);
+            // an unhome under override drops it, so nothing is held.
+            if (!c.homed) return refuse(NackCode::NOT_HOMED, kDetailNotHomed);
             // No override, or a return already running: nothing to start, and
             // the ECHO says what is true (no further gate, SPEC 11.1).
             const bool overrideOn = (_hub->safetyModes() & safety_mode_bits::OVERRIDE) != 0;
@@ -1571,6 +1577,7 @@ Ret ValenceDevice::applySafety(const IntentValueMap& requested) {
                 // bit on that count exactly as for a rendered return.
                 const ReturnStart r = motionReturn();
                 if (r == ReturnStart::unpowered) return refuseUnpowered("return");
+                if (r == ReturnStart::unhomed) return refuse(NackCode::NOT_HOMED, kDetailNotHomed);
                 if (r != ReturnStart::none) {
                     _returnsAtRequest = c.returns;
                     _returnPending = true;
@@ -2482,6 +2489,14 @@ uint8_t ValenceDevice::tick(uint32_t nowMs) {
     // not the census flag, because the census lags the request by up to a
     // publish interval and would read "no override" before it ever started.
     if (_returnPending && mo.returns != _returnsAtRequest) {
+        _returnPending = false;
+        _hub->setOverride(false);
+    }
+    // Unhomed under override (a power loss): the hub's bit follows the
+    // arbiter, which drops its latch once power is back; plain PAUSE stays, so
+    // the home verb is admitted (Valence RFC-127). Override is refused
+    // unhomed, so the census lag cannot read a fresh latch here.
+    if (!mo.homed && !mo.override_mode && (_hub->safetyModes() & safety_mode_bits::OVERRIDE) != 0) {
         _returnPending = false;
         _hub->setOverride(false);
     }

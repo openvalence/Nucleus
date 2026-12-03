@@ -346,6 +346,7 @@ void MotionArbiter::override() {
 
 ReturnStart MotionArbiter::returnToPause() {
     if (!_override.load()) return ReturnStart::none;
+    if (!_homed) return ReturnStart::unhomed;
     if (powerGateOpen()) {
         _return_req.store(true);
         return ReturnStart::queued;
@@ -578,6 +579,14 @@ bool MotionArbiter::accept(const MotionIntent& asked, uint64_t now_us) {
         case ArbFeed::jog:
             break;
     }
+    // Unhomed admits only the home verb and force_home, neither an intent
+    // (Valence RFC-127, bd val-6kgp): every source, the jog under override
+    // included, before the jog's brake or its rail frame is taken.
+    if (!_homed) {
+        ++_rejected;
+        GLOGW_EVERY_MS(1000, kTag, "REJECT: not homed");
+        return false;
+    }
     // A refused plan's stop (handover()) renders to its end: nothing joins it.
     // An entry glide's stream does (bd val-xvq0): its segments are taken
     // meanwhile and re-timed past the glide's end (retimeSegment()).
@@ -603,17 +612,12 @@ bool MotionArbiter::accept(const MotionIntent& asked, uint64_t now_us) {
         }
         setRailFrame(true, now_us);
     }
-    // Manual bypasses the rest (the push-to-home case): an operator must be
-    // able to move an unhomed machine, and only to move it.
+    // Manual skips the rest: an owner commissioning a homed machine must be
+    // able to jog it (RFC-079), and the rail word is the generators'.
     if (in.source != MotionSource::Manual) {
         if (!_commissioned.load()) {
             ++_rejected;
             GLOGW_EVERY_MS(1000, kTag, "REJECT: not commissioned (setup fields never written)");
-            return false;
-        }
-        if (!_homed) {
-            ++_rejected;
-            GLOGW_EVERY_MS(1000, kTag, "REJECT: not homed");
             return false;
         }
         if (isGenerator(in.source)) {
@@ -1411,6 +1415,17 @@ bool MotionArbiter::planStep(uint64_t now_us, float dt_s) {
         return false;
     }
 
+    // Unhomed, override hands over nothing: its jog and its RETURN need a home
+    // (Valence RFC-127, bd val-6kgp). Dropped here, on the planner, and only
+    // with the gate open, so a power loss still takes Jog or Returning to
+    // Unpowered and power back reads it as PowerOn into PAUSE; a RETURN in
+    // flight drops it at its arrival instead.
+    if (!_homed && _override.load() && powerGateOpen() && mode() != ArbMode::Returning) {
+        _override.store(false);
+        _return_req.store(false);
+        GLOGW(kTag, "OVERRIDE: cleared, the machine is unhomed; PAUSE holds, home to jog again");
+    }
+
     // PowerOff: parked, and the abandoned plan reset ONCE per loss on this
     // task, for the same reason as the e-stop branch above. A pause landing
     // here brakes nothing, but its rest point is still recorded: the parked
@@ -1504,7 +1519,7 @@ bool MotionArbiter::planStep(uint64_t now_us, float dt_s) {
     // because the engine is this task's. The rail clamp still applies. A
     // refused plan's stop runs first: the request waits for its rest. A mode
     // with no rule for it plans nothing.
-    if (now_us >= _held_until_us && _return_req.exchange(false) && _override.load()) {
+    if (now_us >= _held_until_us && _return_req.exchange(false) && _override.load() && _homed) {
         syncLatches(now_us);
         if (arbCell(mode(), ArbEvent::Return).act == ArbAct::illegal) {
             apply(ArbEvent::Return, "RETURN requested", now_us);

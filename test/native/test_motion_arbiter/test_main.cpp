@@ -221,12 +221,50 @@ TEST_CASE("steerWord parks on NaN and crawl, flags the emitter floor, keeps dire
     CHECK(fast.step_q8 == valence::kMinCyclesPerEdge * 256u);
 }
 
-TEST_CASE("unhomed: Manual moves, a Stream source is refused") {
+TEST_CASE("unhomed: every source is refused, Manual included (Valence RFC-127, val-6kgp)") {
     auto r = rig();
     CHECK_FALSE(r->submit(MotionSource::Stream, 100.0f));
+    CHECK_FALSE(r->submit(MotionSource::Manual, 100.0f));
+    CHECK_FALSE(r->submit(MotionSource::Pattern, 100.0f));
+    CHECK(r->census().rejected == 3);
+    CHECK(r->census().intents == 0);
+    r->run(100'000);
+    CHECK(r->census().position_mm == doctest::Approx(0.0f));
+    // force_home is the bench's way out, and the jog moves from there.
+    r->arb.forceHome(400.0f);
+    r->run(1000);
     CHECK(r->submit(MotionSource::Manual, 100.0f));
-    CHECK(r->census().rejected == 1);
     CHECK(r->census().intents == 1);
+}
+
+TEST_CASE("unhomed under override: the jog and the RETURN are refused, override drops (RFC-127)") {
+    auto r = rig();
+    r->arb.forceHome(400.0f);
+    r->run(1000);
+    r->arb.override();
+    r->run(10'000);
+    REQUIRE(r->census().override_mode);
+    REQUIRE(r->submit(MotionSource::Manual, 120.0f));
+    r->run(3'000'000);
+    // A power loss unhomes; under override that leaves nothing to hand over.
+    // The latch waits out the loss and drops once power is back.
+    r->arb.setMotorPowered(false);
+    r->run(10'000);
+    CHECK_FALSE(r->census().homed);
+    CHECK(r->arb.returnToPause() == valence::ReturnStart::unhomed);
+    r->arb.setMotorPowered(true);
+    r->run(10'000);
+    CHECK(r->arb.returnToPause() == valence::ReturnStart::none);
+    CHECK_FALSE(r->submit(MotionSource::Manual, 50.0f));
+    CHECK_FALSE(r->census().override_mode);
+    CHECK(r->census().paused);
+    // A latch posted unhomed (the hub refuses it, so a race) is refused at
+    // RETURN and dropped by the planner.
+    r->arb.override();
+    CHECK(r->arb.returnToPause() == valence::ReturnStart::unhomed);
+    CHECK_FALSE(r->submit(MotionSource::Manual, 50.0f));
+    r->run(10'000);
+    CHECK_FALSE(r->census().override_mode);
 }
 
 TEST_CASE("uncommissioned (RFC-079 first run): Stream and Pattern are refused, Manual moves") {
@@ -508,6 +546,8 @@ TEST_CASE("a Manual move during a stream stops it at the input set, then jogs an
 
 TEST_CASE("a Manual point move lands on target through the emitter, at the jog ceiling") {
     auto r = rig();
+    r->arb.forceHome(400.0f);
+    r->run(1000);
     REQUIRE(r->submit(MotionSource::Manual, 60.0f));
     float peak = 0.0f;
     for (int i = 0; i < 4000; ++i) {
@@ -524,6 +564,8 @@ TEST_CASE("a Manual point move lands on target through the emitter, at the jog c
 
 TEST_CASE("a frame move is not motion: force_home re-anchors and parks for one tick") {
     auto r = rig();
+    r->arb.forceHome(400.0f);
+    r->run(1000);
     REQUIRE(r->submit(MotionSource::Manual, 30.0f));
     r->run(3'000'000);
     const int32_t before = r->emitter.n;
@@ -852,7 +894,7 @@ TEST_CASE("return with the power gate shut: at the paused position it arrives on
     CHECK(r->arb.returnToPause() == valence::ReturnStart::none);
 }
 
-TEST_CASE("return with the power gate shut: away from the paused position it is refused, override holds") {
+TEST_CASE("return after a power loss: refused unhomed, override drops, pause holds (Valence RFC-127)") {
     auto r = rig();
     r->arb.forceHome(400.0f);
     r->run(1000);
@@ -866,14 +908,18 @@ TEST_CASE("return with the power gate shut: away from the paused position it is 
     r->run(3'000'000);
     REQUIRE(r->census().position_mm == doctest::Approx(30.0f).epsilon(0.02));
     r->arb.setMotorPowered(false);
-    r->run(1000);
     const uint32_t before = r->census().returns;
-    CHECK(r->arb.returnToPause() == valence::ReturnStart::unpowered);
+    CHECK(r->arb.returnToPause() == valence::ReturnStart::unhomed);
+    r->run(100'000);
+    CHECK(r->census().override_mode);   // the loss holds the latch
+    r->arb.setMotorPowered(true);
     r->run(100'000);
     const MotionCensus c = r->census();
     CHECK(c.returns == before);
-    CHECK(c.override_mode);
+    CHECK_FALSE(c.homed);
+    CHECK_FALSE(c.override_mode);
     CHECK_FALSE(c.returning);
+    CHECK(c.paused);
 }
 
 TEST_CASE("a pause landing with the power gate shut records the parked carriage as the paused position") {
@@ -887,9 +933,20 @@ TEST_CASE("a pause landing with the power gate shut records the parked carriage 
     r->run(1000);
     r->arb.pause(true);
     r->run(1000);
+    // A power loss unhomes: override posted now is refused at the RETURN and
+    // dropped by the planner once power is back (Valence RFC-127).
     r->arb.override();
-    // The return target is where the carriage parked, not a stale earlier
-    // pause, so there is nothing to travel.
+    CHECK(r->arb.returnToPause() == valence::ReturnStart::unhomed);
+    r->arb.setMotorPowered(true);
+    r->run(1000);
+    CHECK_FALSE(r->census().override_mode);
+    r->arb.setMotorPowered(false);
+    r->run(1000);
+    // Homed again with the gate still shut, the return target is where the
+    // carriage parked, not a stale earlier pause: nothing to travel.
+    r->arb.forceHome(400.0f);
+    r->run(1000);
+    r->arb.override();
     CHECK(r->arb.returnToPause() == valence::ReturnStart::arrived);
     CHECK_FALSE(r->census().override_mode);
 }
@@ -1931,6 +1988,9 @@ TEST_CASE("home: a failure on either leg ends unhomed, names the leg, and stores
         // The search ran out pressed or not: the unload returns the command
         // to where the approach armed, the carriage's start.
         CHECK(std::fabs(s.bootMm()) <= kMmPerStep);
+        CHECK_FALSE(r->submit(MotionSource::Manual, 10.0f));   // unhomed (RFC-127)
+        r->arb.forceHome(400.0f);
+        r->run(1000);
         CHECK(r->submit(MotionSource::Manual, 10.0f));   // the rail is free again
     }
     SUBCASE("far end: no stall within the rail ceiling from the home datum") {
@@ -2265,6 +2325,9 @@ TEST_CASE("home: a lost sense fails the cycle unhomed with its reason; never EST
         CHECK(std::string(c.home_fail_why) == "helper gone");
         CHECK(std::fabs(s.bootMm()) <= kMmPerStep);   // the approach armed at the start
         CHECK(r->emitter.q8 == 0);
+        CHECK_FALSE(r->submit(MotionSource::Manual, 10.0f));   // unhomed (RFC-127)
+        r->arb.forceHome(400.0f);
+        r->run(1000);
         CHECK(r->submit(MotionSource::Manual, 10.0f));   // the rail is free again
     }
     SUBCASE("during the backoff: the counted leg ends off the stop, then the cycle fails") {
@@ -2288,6 +2351,8 @@ TEST_CASE("home: a lost sense fails the cycle unhomed with its reason; never EST
 
 TEST_CASE("home: the interrupt entry does nothing while no seek is armed") {
     auto r = rig();
+    r->arb.forceHome(400.0f);
+    r->run(1000);
     REQUIRE(r->submit(MotionSource::Manual, 50.0f));
     r->run(100'000);
     REQUIRE(r->emitter.q8 != 0);
@@ -5593,10 +5658,17 @@ TEST_CASE("window edit: a window that still holds the carriage moves nothing, a 
     CHECK(r->emitter.n == held);
     CHECK(c.window_edits == 2);
     CHECK(c.glides == 0);
-    // Unhomed: the position is not the machine's.
+    // Unhomed by a power loss away from 0: the position is not the machine's.
     auto u = rig();
+    u->arb.forceHome(500.0f);
+    u->run(1000);
     REQUIRE(u->submit(MotionSource::Manual, 60.0f));
     u->run(moveUs(2'000'000));
+    u->arb.setMotorPowered(false);
+    u->run(1000);
+    u->arb.setMotorPowered(true);
+    u->run(100'000);
+    REQUIRE_FALSE(u->census().homed);
     const int32_t at = u->emitter.n;
     u->arb.setWindow(0.0f, 30.0f, 500.0f, valence::WindowPost::edit);
     u->run(2'000'000);

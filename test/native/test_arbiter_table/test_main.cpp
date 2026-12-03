@@ -353,17 +353,19 @@ TEST_CASE("cells: override from Paused; the return, a second request, its arriva
     CHECK(std::fabs(c.position_mm) <= kMmPerStep);
 }
 
-TEST_CASE("cells: an unpowered RETURN arriving while the planner sat in Jog is override off") {
+TEST_CASE("cells: a power blip between ticks under override unhomes; the planner drops override from Jog") {
     NoIllegal guard;
     auto r = homedRig();
     r->arb.override();
     r->run(1000);
     REQUIRE(r->mode() == ArbMode::Jog);
-    // Power lost, the return answered on the spot, power back: no tick between.
+    // Power lost and back with no tick between: unhomed, the RETURN refused,
+    // override dropped on the planner (Valence RFC-127).
     r->arb.setMotorPowered(false);
-    REQUIRE(r->arb.returnToPause() == ReturnStart::arrived);
+    REQUIRE(r->arb.returnToPause() == ReturnStart::unhomed);
     r->arb.setMotorPowered(true);
     r->run(1000);
+    CHECK_FALSE(r->census().override_mode);
     CHECK(r->mode() == ArbMode::Paused);
     CHECK(g_hits[size_t(ArbMode::Jog)][size_t(ArbEvent::OverrideOff)] > 0);
 }
@@ -445,9 +447,9 @@ TEST_CASE("cells: a power loss from every powered mode, and power back into the 
         r->run(1000);
         check(std::move(r), ArbMode::Paused, ArbMode::Paused);
     }
-    check(jogRig(), ArbMode::Jog, ArbMode::Jog);
-    // A RETURN cut by the loss leaves override latched: the jog's layer.
-    check(returningRig(), ArbMode::Returning, ArbMode::Jog);
+    // A loss unhomes, so power back drops override: PAUSE holds (RFC-127).
+    check(jogRig(), ArbMode::Jog, ArbMode::Paused);
+    check(returningRig(), ArbMode::Returning, ArbMode::Paused);
     for (ArbMode m : kSeekModes) check(seekRig(m), m, ArbMode::Run);
     {
         NoIllegal guard;
@@ -655,7 +657,8 @@ TEST_CASE("cells: a cycle under PAUSE, and a request queued from the jog") {
     }
     {
         // The hub refuses home under override; the arbiter queues it.
-        auto r = std::make_unique<Rig>();
+        // Homed: unhomed, the planner drops override (RFC-127).
+        auto r = homedRig();
         r->arb.override();
         r->run(1000);
         REQUIRE(r->arb.home() == HomeStart::started);
