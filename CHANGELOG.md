@@ -6,11 +6,18 @@ Newest first. Each entry has two parts: what you will notice, and what changed i
 
 ### For users
 
+- **An unhomed machine moves only to home.** Jog, RETURN and override are refused with "not homed: home first" until a home cycle completes, and every start is unhomed. Phosphor grays those controls with "Home first". If the machine loses its home under override, override clears once motor power is back and PAUSE holds.
+- **Streamed position samples play as one smooth pass.** In a 50 Hz test, speed peaked at over twice the sender's. A run of two or more samples now takes at least two sample periods, so the motion follows the sender's speed and runs about one sample period later.
+- **A firmware crash is kept for later.** The crash record is saved to flash and survives a restart. It needs one USB flash to add the storage for it; an update over the network keeps working without it.
 - **A machine in config mode now says why it stopped.** Config mode serves the device log, so Phosphor shows the E-stop cause (and later join and radio lines) in setup, and a client that connects after the fault still gets the last 32 lines.
 
 ### Technical
 
-- `isProvisioningEntry()` (`ValenceCatalog.h`) adds the log channel 0x0008, iff the full catalog declares it (val-qunh; Valence RFC-126 drafted, SPEC 13.4.1 closes its list until it lands). The entry is the full catalog's, byte for byte. Provisioning catalog 3,460 B -> 3,542 B (+82 B), etag `91af17263bd1d716` -> `2445f0032ef46900` (T11: catalog membership is wire bytes). The full catalog and its etag do not move. `valence.pin` unchanged (0x0008 is in the registry). Test: `test_valence_device` VD-PROV-LOG.
+- `isProvisioningEntry()` (`ValenceCatalog.h`) adds the log channel 0x0008, iff the full catalog declares it (val-qunh; Valence RFC-126, LANDED 93ce817). The entry is the full catalog's, byte for byte. Provisioning catalog 3,460 B -> 3,542 B (+82 B), etag `91af17263bd1d716` -> `2445f0032ef46900` (T11: catalog membership is wire bytes). The full catalog and its etag do not move. Test: `test_valence_device` VD-PROV-LOG.
+- Unhomed admits only the home verb (val-6kgp; Valence RFC-127, LANDED 8ded5ac): `MotionArbiter::accept()` refuses every source while unhomed, Manual included; `returnToPause()` answers `ReturnStart::unhomed`; the planner drops override while unhomed with the power gate open. `ValenceDevice` refuses the jog (0x3100), override and RETURN `NOT_HOMED` 0x0401, detail `not homed: home first`. Tests: `test_motion_arbiter`, `test_arbiter_table`, `test_valence_device` VD-UNHOMED.
+- `kinetic.pin` 200ea5c -> bcc612b: a sample run's chase takes at least two of its mean sample periods, never past the newest sample's time, and launches at once (kin-41e; a 0.8 Hz 35 mm sine at 50 Hz peaks 175 mm/s against 395 before, lag 19 -> 38 ms); a window past one run's passes renders a passed knot's followers once (kin-4eco, worst garbage solve about halved); the oscillator stage is sine only (kin-itch). Fingerprint unchanged.
+- `valence.pin` 1bb7b35 -> 5b2514d: RFC-124 draft, RFC-125 roles, RFC-126, RFC-127; `registry_constants.hpp` changes comments and role constants only, no catalog bytes.
+- Core dump to flash (val-uopp): a 64 KB `coredump` partition at 0x820000 and `CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH` (ELF). The partition table arrives only by a USB flash on COM15; an image on the old table logs "No core dump partition found!" and runs.
 
 ## 0.1.87 (2026-12-01)
 
