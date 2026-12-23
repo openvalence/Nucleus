@@ -6,6 +6,7 @@ Newest first. Each entry has two parts: what you will notice, and what changed i
 
 ### For users
 
+- **The paired-device count is right after a restart.** The machine reported 0 paired devices after every restart until its list changed, so Phosphor showed the list as empty. With a full list, approving a new device then failed with only "BUSY". The saved list itself was not lost.
 - **An unhomed machine moves only to home.** Jog, RETURN and override are refused with "not homed: home first" until a home cycle completes, and every start is unhomed. Phosphor grays those controls with "Home first". If the machine loses its home under override, override clears once motor power is back and PAUSE holds.
 - **Bench images boot unhomed.** Home the bench machine after every boot, as a release machine. Before, a bench image reported itself homed at boot.
 - **Streamed position samples play as one smooth pass.** In a 50 Hz test, speed peaked at over twice the sender's. A run of two or more samples now takes at least two sample periods, so the motion follows the sender's speed and runs about one sample period later.
@@ -14,6 +15,7 @@ Newest first. Each entry has two parts: what you will notice, and what changed i
 
 ### Technical
 
+- `valence.pin` 5b2514d -> e41b62e: the hub republishes `paired-devices-roster` (0x000D) when the ledger generation moved since the last publish, so the ledger `TrustStore` loads after construction reaches the retained STATE (Valence rfc-hgon; test M4B-50). No catalog bytes. FIRMWARE_VERSION 0.1.89.
 - `isProvisioningEntry()` (`ValenceCatalog.h`) adds the log channel 0x0008, iff the full catalog declares it (val-qunh; Valence RFC-126, LANDED 93ce817). The entry is the full catalog's, byte for byte. Provisioning catalog 3,460 B -> 3,542 B (+82 B), etag `91af17263bd1d716` -> `2445f0032ef46900` (T11: catalog membership is wire bytes). The full catalog and its etag do not move. Test: `test_valence_device` VD-PROV-LOG.
 - Unhomed admits only the home verb (val-6kgp; Valence RFC-127, LANDED 8ded5ac): `MotionArbiter::accept()` refuses every source while unhomed, Manual included; `returnToPause()` answers `ReturnStart::unhomed`; the planner drops override while unhomed with the power gate open. `ValenceDevice` refuses the jog (0x3100), override and RETURN `NOT_HOMED` 0x0401, detail `not homed: home first`. Tests: `test_motion_arbiter`, `test_arbiter_table`, `test_valence_device` VD-UNHOMED.
 - The bench profile's boot-time `forceHome(0)` and its "bench: homed at boot" line leave `MotionTask::begin()` (`ValenceMotion.cpp`), reversing val-mvw4 (operator 2026-11-30): the bench drives a real motor and rail. Motorless testing issues force_home (op 2) once per boot. The same change rides `feat/steps-per-mm` (6ccfbff) and lands here ahead of it.
