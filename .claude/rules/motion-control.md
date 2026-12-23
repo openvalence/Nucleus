@@ -53,6 +53,14 @@ held back 120 to 300 ms at three phases: peak 1.09 to 1.13 of its unstarved
 render, 1.16 to 1.20 of the chord (1.8 to 3.3 of the chord before), the lag
 (79 to 239 ms) back to 0, no piece over a ceiling; the unstarved run's
 velocity trace bit-identical before and after].
+**A generator's stroke starts past its own solve (bd val-g4qy).** It is due the
+instant it is sent, so `submitKnots()` starts it one reaction horizon later,
+at its full duration, or at the end of the stroke before it when that is
+later and within `kReactCapUs`. A generator's horizon covers the longer of the average solve and the
+last one and has no stream-lead cap [verified 2026-12-23 -- bench P4, solves
+1.2 to 5.2 ms, Teasing Pounding at sensation 100, 45 mm strokes: strokes
+refused without it, none refused with it; test_motion_arbiter, solves of 0 to
+10 ms at sensation 0, 50 and 100: none late, none refused].
 A Stream segment arms the engine's expectation (`Engine::expect`) until its
 arrival plus the hub's quiet window, the larger of `stream_quiet_release_ms`
 and the grant's schedule horizon (`MotionIntent::expect_us`), so its free knot

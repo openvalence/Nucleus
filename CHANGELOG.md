@@ -2,6 +2,17 @@
 
 Newest first. Each entry has two parts: what you will notice, and what changed in the code. Release images are published as prereleases on the web flasher (https://openvalence.org/flash/); versions are the `FIRMWARE_VERSION` builds (`flagship_p4/src/hub/valence_config.h`), with `-p4hub` on release images and `-p4hub-bench` on bench images.
 
+## 0.1.93 (2026-12-23)
+
+### For users
+
+- **Fixed patterns skipping strokes.** The machine started a stroke while it was still planning it, then sometimes refused the stroke as late and stopped where it was. The log showed "LATE PLAN REFUSED". This happened on the quick strokes of Teasing Pounding. Each stroke now starts a few milliseconds later, after its plan is ready, at the same length and speed.
+
+### Technical
+
+- `MotionArbiter::submitKnots()` starts a generator's stroke one reaction horizon from now, or at the newest knot when that is later and no more than 64 ms from now, at its full duration (val-g4qy). A generator's horizon covers the longer of the average solve and the last one, with no stream-lead cap. Bench P4 (solves 1.2 to 5.2 ms), Teasing Pounding, speed 20, sensation 100, 45 mm strokes, 15 s: 5 refusals logged before, 0 after. Test: `test_motion_arbiter`, solves of 0 to 10 ms.
+- Neutrino's `--plan-delay-ms` books its delay as solve time (`MotionArbiter::notePlanCost()`), so the reaction horizon grows as it does on the board.
+
 ## 0.1.92 (2026-12-23)
 
 ### For users

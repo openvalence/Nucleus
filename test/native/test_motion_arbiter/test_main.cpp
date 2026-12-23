@@ -72,9 +72,16 @@ WindowPost g_post;
 // now, as the board's do, so a refill's strip starts off the last strip's
 // 1 ms grid. Zero (every other case): the strips share one grid.
 uint64_t g_solve_us = 0;
+// The solve starts at the tick's first clock read and ends before its next, so
+// notePlanCost() sees it; false (every other case): both reads land after it.
+bool g_solve_charged = false;
 
 uint64_t testNowUs() {
     g_post.fire(WindowPost::At::clock);
+    if (g_solve_charged) {
+        g_solve_charged = false;
+        return g_now_us;
+    }
     return g_now_us + g_solve_us;
 }
 void testLock(bool hold) {
@@ -1085,6 +1092,7 @@ TEST_CASE("RFC-095: a dwell lands as a hold segment, a live plan at rest on the 
         ++landed;
         held = landed > 1 && cur.target_mm == prev.target_mm;
         if (!held) {
+            r->run(10'000);   // past the stroke's lead, which is a hold
             const MotionCensus moving = r->census();
             CHECK(moving.busy);
             CHECK_FALSE(moving.plan_hold);
@@ -5979,4 +5987,84 @@ TEST_CASE("handover: a 60 Hz sample stream with every solve landing off the grid
     checkKin(k, kInV, kInA, kInJ);
     CHECK(r->arb.latePlans() == 0);
     CHECK(r->arb.plansRefused() == 0);
+}
+
+// ---- a generator's stroke from rest (the board's solve time) --------------------
+// The board solves a stroke after it is due and the steer renders on meanwhile.
+// A stroke planned from the instant it was due has left without the carriage by
+// then: on the fast half of an asymmetric pattern by more than any connector
+// closes inside the set.
+
+namespace {
+
+struct StrokeRun {
+    uint32_t late = 0, refused = 0;
+    float lo = 1e9f, hi = -1e9f;
+};
+
+// Teasing Pounding on a 263.9 mm rail, each stroke's solve taking solve_ms.
+StrokeRun teasingRun(uint32_t solve_ms, float sensation) {
+    auto r = rig();
+    r->arb.forceHome(263.9f);
+    r->run(1000);
+    auto gen = std::make_unique<ClassicGenerator>();
+    PatternSettings s;
+    s.frame = {0.0f, 263.9f, DEFAULT_MAX_SPEED_MM_S, DEFAULT_ACCEL_MM_S2};
+    s.running = true;
+    s.setPattern(1);
+    s.speed = 20.0f;
+    s.depth = 47.0f;
+    s.stroke = 17.0f;
+    s.sensation = sensation;
+    gen->apply(s);
+    StrokeRun out;
+    uint32_t solving = 0;
+    for (int i = 0; i < 12'000; ++i) {
+        g_now_us += 1000;
+        const MotionCensus c = r->census();
+        PatternInputs in;
+        in.homed = c.homed;
+        in.position_mm = c.position_mm;
+        in.velocity_mm_s = c.velocity_mm_s;
+        in.vmax_mm_s = c.input_vmax_mm_s;
+        in.amax_mm_s2 = c.input_amax_mm_s2;
+        in.jmax_mm_s3 = c.input_jmax_mm_s3;
+        if (solving > 0) {
+            --solving;
+        } else {
+            const auto it = gen->tick(g_now_us, in);
+            const bool landed = it && r->arb.accept(*it, g_now_us);
+            if (landed) solving = solve_ms;
+            g_solve_us = landed ? uint64_t(solve_ms) * 1000u : 0;
+            g_solve_charged = landed;
+            planOnly(*r);
+            g_solve_us = 0;
+            g_solve_charged = false;
+        }
+        r->emitter.advance(1e-3);
+        steerOnly(*r);
+        if (i > 3000) {
+            out.lo = std::min(out.lo, r->census().position_mm);
+            out.hi = std::max(out.hi, r->census().position_mm);
+        }
+    }
+    out.late = r->arb.latePlans();
+    out.refused = r->arb.plansRefused();
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("generator: a stroke from rest waits out its own solve, never a late plan, never refused") {
+    for (const float sensation : {0.0f, 50.0f, 100.0f}) {
+        for (const uint32_t solve_ms : {0u, 1u, 2u, 3u, 4u, 6u, 8u, 10u}) {
+            CAPTURE(sensation);
+            CAPTURE(solve_ms);
+            const StrokeRun o = teasingRun(solve_ms, sensation);
+            CHECK(o.late == 0);
+            CHECK(o.refused == 0);
+            CHECK(o.lo == doctest::Approx(0.30 * 263.9).epsilon(0.001));
+            CHECK(o.hi == doctest::Approx(0.47 * 263.9).epsilon(0.001));
+        }
+    }
 }

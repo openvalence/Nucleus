@@ -950,7 +950,13 @@ bool MotionArbiter::submitKnots(float p, const MotionIntent& in, const EngineLim
         // stream starts from its first knot's and converges within four.
         if (in.source != _lead_source) { _lead_source = in.source; _lead_us_avg = lead; }
         else _lead_us_avg += (lead - _lead_us_avg) * 0.25f;
-        _react_us_now = adaptiveReactUs(_plan_us_avg, _lead_us_avg, _react_floor_us);
+        // A generator is no stream: its strokes rest at both ends, so its lead
+        // caps nothing, and one solve longer than the average is planned for at
+        // the next stroke, never after several late ones.
+        _react_us_now = isGenerator(in.source)
+                            ? adaptiveReactUs(std::fmax(_plan_us_avg, float(_plan_us_last)), 2.0f * float(kReactCapUs),
+                                              _react_floor_us)
+                            : adaptiveReactUs(_plan_us_avg, _lead_us_avg, _react_floor_us);
         cfg.react_us = _react_us_now;
         if (_react_us_now + 1000 < _react_us_logged || _react_us_now > _react_us_logged + 1000) {
             _react_us_logged = _react_us_now;
@@ -1001,6 +1007,15 @@ bool MotionArbiter::submitKnots(float p, const MotionIntent& in, const EngineLim
         if (in.source == MotionSource::Stream) {
             noteArrival(in.anchor_us, now_us);
             retimeSegment(in, p, starved, idle, cu_was, now_us, start, dur);
+        } else if (isGenerator(in.source)) {
+            // A generator's stroke is due the instant it is sent, so it starts
+            // past its own solve, or at the end of the stroke before it, which
+            // this lead leaves still in flight: a stroke that starts at now is
+            // under way before its solve lands, and is refused as late. Never
+            // shorten the stroke for the lead: a generator sends the shortest
+            // one the ceilings render.
+            start = std::max(start, now_us + _react_us_now);
+            if (_k2_newest_us > start && _k2_newest_us <= now_us + kReactCapUs) start = _k2_newest_us;
         }
         // A start within a tick of the newest knot IS that knot: the sender
         // tiled its spans and two of its clock reads moved the stamp by

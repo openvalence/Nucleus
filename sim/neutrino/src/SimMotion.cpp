@@ -165,6 +165,9 @@ private:
         }
         if (_solve_at_us && now_us >= *_solve_at_us + _plan_delay_us) {
             planAt(*_solve_at_us);
+            // The arbiter times its solves by the host's clock, which this delay
+            // never passes on: charge it, as the board's clock would.
+            _arb.notePlanCost(uint32_t(_plan_delay_us));
             _solve_at_us.reset();
         }
         const float dt_s = float(now_us - _steer_prev_us) * 1e-6f;
