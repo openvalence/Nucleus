@@ -363,6 +363,10 @@ void saveNext(linkmode::Next next) {
     if (radioUp) {
         g_box->port.goodbyeAll(NackCode::REBOOTING);
         g_box->blePort.goodbye(NackCode::REBOOTING);
+    } else {
+        // esp_restart() runs this IDF hook on this task: an RPC to the C6, whose
+        // reply timeout is as long as the task watchdog's window.
+        (void)esp_unregister_shutdown_handler(reinterpret_cast<shutdown_handler_t>(esp_wifi_stop));
     }
     g_box->serial.goodbye(NackCode::REBOOTING);
     GLOGW(kTag, "rebooting: %s", why);

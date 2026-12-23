@@ -6,6 +6,7 @@ Newest first. Each entry has two parts: what you will notice, and what changed i
 
 ### For users
 
+- **A restart for the radio module no longer hangs.** When the radio module (Wi-Fi and Bluetooth) stops responding, the machine brakes to rest, then restarts. Before, that restart hung for about 5 seconds until the watchdog forced a reset.
 - **The paired-device count is right after a restart.** The machine reported 0 paired devices after every restart until its list changed, so Phosphor showed the list as empty. With a full list, approving a new device then failed with only "BUSY". The saved list itself was not lost.
 - **An unhomed machine moves only to home.** Jog, RETURN and override are refused with "not homed: home first" until a home cycle completes, and every start is unhomed. Phosphor grays those controls with "Home first". If the machine loses its home under override, override clears once motor power is back and PAUSE holds.
 - **Bench images boot unhomed.** Home the bench machine after every boot, as a release machine. Before, a bench image reported itself homed at boot.
@@ -15,6 +16,7 @@ Newest first. Each entry has two parts: what you will notice, and what changed i
 
 ### Technical
 
+- `rebootNow()` unregisters IDF's `esp_wifi_stop` shutdown hook when the C6 link is dead: `esp_restart()` ran it on the hub task, an RPC to the C6 whose reply timeout (`DEFAULT_RPC_RSP_TIMEOUT`, 5 s) equals the task watchdog's window; esp_hosted's own restart drops it the same way (val-fxcb). Bench P4, C6 held in reset at rest: reset=TASK-WDT without it, reset=software with it. FIRMWARE_VERSION 0.1.90.
 - `valence.pin` 5b2514d -> e41b62e: the hub republishes `paired-devices-roster` (0x000D) when the ledger generation moved since the last publish, so the ledger `TrustStore` loads after construction reaches the retained STATE (Valence rfc-hgon; test M4B-50). No catalog bytes. FIRMWARE_VERSION 0.1.89.
 - `isProvisioningEntry()` (`ValenceCatalog.h`) adds the log channel 0x0008, iff the full catalog declares it (val-qunh; Valence RFC-126, LANDED 93ce817). The entry is the full catalog's, byte for byte. Provisioning catalog 3,460 B -> 3,542 B (+82 B), etag `91af17263bd1d716` -> `2445f0032ef46900` (T11: catalog membership is wire bytes). The full catalog and its etag do not move. Test: `test_valence_device` VD-PROV-LOG.
 - Unhomed admits only the home verb (val-6kgp; Valence RFC-127, LANDED 8ded5ac): `MotionArbiter::accept()` refuses every source while unhomed, Manual included; `returnToPause()` answers `ReturnStart::unhomed`; the planner drops override while unhomed with the power gate open. `ValenceDevice` refuses the jog (0x3100), override and RETURN `NOT_HOMED` 0x0401, detail `not homed: home first`. Tests: `test_motion_arbiter`, `test_arbiter_table`, `test_valence_device` VD-UNHOMED.
