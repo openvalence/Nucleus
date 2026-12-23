@@ -235,7 +235,7 @@ HubBox* g_box = nullptr;
 BleFramePipe* g_blePipe = nullptr;
 // The event loop task writes it, the hub task reads it.
 std::atomic<bool> g_stationUp{false};
-// hubRadioLinkLost(): set from esp_hosted's event task, read by the hub task.
+// hubRadioLinkLost(): set from esp_hosted's event task or app_main, read by the hub task.
 std::atomic<bool> g_radioLost{false};
 std::atomic<uint8_t> g_netLook{uint8_t(linkmode::NetLook::joining)};
 // hubBegin()'s word, then hub task only: the WS listener runs.
@@ -248,6 +248,7 @@ TaskHandle_t g_hubTask = nullptr;
 uint32_t g_ticks = 0;
 uint32_t g_lastEndpointMs = 0;
 uint32_t g_endpointIpv4 = 0;   // esp_netif's network order; 0 = no address
+esp_netif_t* g_staNetif = nullptr;   // hub task; created before the hub, never destroyed
 // kPersist* bits tick() reported due that no write has landed for yet. Hub
 // task only.
 uint8_t g_persistDue = 0;
@@ -294,12 +295,15 @@ void noteSavesPending(uint32_t nowMs) {
 // single-task.
 // SPEC 13.4.1: with no WS listener (config mode) both stay 0 even when the
 // station holds an address.
+// The lookup runs on lwIP's task, which blocks for good once a dead C6 fills
+// esp_hosted's send queue: it runs until it finds the station,
+// then never again. The address read is a plain memory read.
 void refreshEndpoint() {
     if (!g_wsUp) return;
-    esp_netif_t* nif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-    if (nif == nullptr) return;
+    if (g_staNetif == nullptr) g_staNetif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (g_staNetif == nullptr) return;
     esp_netif_ip_info_t ip{};
-    if (esp_netif_get_ip_info(nif, &ip) != ESP_OK) return;
+    if (esp_netif_get_ip_info(g_staNetif, &ip) != ESP_OK) return;
     if (ip.ip.addr == g_endpointIpv4) return;
     g_endpointIpv4 = ip.ip.addr;
     // esp_netif stores the address in network byte order; WELCOME key 47 is a

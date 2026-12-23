@@ -383,6 +383,20 @@ TEST_CASE("fragments the host cannot take wait, and nothing overtakes them") {
     CHECK(n.sent.size() == 3);
 }
 
+TEST_CASE("the radio watch: only kSilentRounds unanswered rounds in a row call the C6 dead") {
+    linkmode::RadioWatch w;
+    for (int k = 0; k < 100; ++k) CHECK_FALSE(w.round(true));
+    // A slow C6 that answers in between is alive.
+    for (int k = 0; k < 20; ++k) {
+        for (unsigned i = 1; i < linkmode::kSilentRounds; ++i) CHECK_FALSE(w.round(false));
+        CHECK_FALSE(w.round(true));
+    }
+    for (unsigned i = 1; i < linkmode::kSilentRounds; ++i) CHECK_FALSE(w.round(false));
+    CHECK(w.round(false));
+    // Dead stays dead: the restart it asks for may still be braking.
+    CHECK(w.round(false));
+}
+
 TEST_CASE("a send with no link is refused") {
     BleFramePipe pipe;
     FakeNotifier n;

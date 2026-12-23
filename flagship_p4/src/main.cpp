@@ -30,6 +30,7 @@
 #include <esp_timer.h>
 #include <esp_hosted.h>
 #include <esp_hosted_event.h>
+#include <esp_hosted_os_abstraction.h>
 #include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -140,6 +141,24 @@ static bool nvs_up() {
     return err == ESP_OK;
 }
 
+// esp_hosted's buffers: internal RAM first, PSRAM when no internal block fits.
+// A refused SDIO receive buffer ends the C6 link for good: sdio_read_task has
+// already cleared the C6's interrupt and waits for one that never comes (bd
+// val-fxcb). Do not use CONFIG_ESP_HOSTED_MEMPOOL_PREFER_SPIRAM instead: it
+// moves every buffer, and the steer's late ticks rose with it.
+// Any task, never an ISR.
+static void* (*s_hostedAlloc)(size_t, size_t) = nullptr;
+
+static void* hostedAlloc(size_t size, size_t align) {
+    void* p = s_hostedAlloc(size, align);
+    if (p != nullptr) return p;
+    p = heap_caps_aligned_alloc(align, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+    if (p != nullptr)
+        GLOGI_EVERY_MS(60000, "health", "radio buffer placed in external memory: no free internal block of %u bytes",
+                       unsigned(size));
+    return p;
+}
+
 // `joinSaved` false: the station joins only for a wifi_join (LinkMode.h).
 // `radios` false (the radios-off route): the C6 is connected, so the self
 // check still sees it, and the saved list is loaded, but WiFi never starts
@@ -158,6 +177,8 @@ static bool wifi_up(bool joinSaved, bool radios) {
     esp_event_handler_register(
         ESP_HOSTED_EVENT, ESP_HOSTED_EVENT_TRANSPORT_FAILURE,
         [](void*, esp_event_base_t, int32_t, void*) { valence::hubRadioLinkLost(); }, nullptr);
+    s_hostedAlloc = g_h.funcs->_h_malloc_align;
+    g_h.funcs->_h_malloc_align = hostedAlloc;
     const int64_t t0 = esp_timer_get_time();
     int rc = esp_hosted_init();
     printf("C6 link init: %d in %.0f ms\n", rc, (esp_timer_get_time() - t0) / 1000.0);
@@ -434,6 +455,7 @@ extern "C" void app_main() {
     bool haveTicks = false;
     std::array<uint32_t, 6> lastArb{};
     bool haveArb = false;
+    valence::linkmode::RadioWatch radioWatch;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(5000));
         ++n;
@@ -462,11 +484,13 @@ extern "C" void app_main() {
         // measured at 151 ms, which on a 5 ms tick is the instrument breaking
         // the thing it measures. This loop has nothing to starve.
         int rssi = 0;   // dBm, 0 = no reading
+        bool c6Answered = false;
         if (wifi_ok && g_got_ip) {
             wifi_ap_record_t ap{};
             const int64_t rpc0 = esp_timer_get_time();
             const esp_err_t rpc = esp_wifi_sta_get_ap_info(&ap);
             if (rpc == ESP_OK) {
+                c6Answered = true;
                 rssi = ap.rssi;
                 valence::hubSetLinkRssi(ap.rssi);
                 valence::stationSetLinkRssi(ap.rssi);
@@ -479,6 +503,11 @@ extern "C" void app_main() {
                 GLOGW_EVERY_MS(60000, "health", "RSSI read over esp_hosted took over %lu ms",
                                static_cast<unsigned long>(kRssiRpcSlowUs / 1000));
         }
+        // Judged only while joined: a lost network drops g_got_ip, a dead C6
+        // sends no event and leaves it set. Do not probe with another RPC:
+        // esp_hosted hands a late reply to the next caller unchecked, and one
+        // of another type panics this read (bd val-fxcb).
+        if (radioWatch.round(c6Answered || !(wifi_ok && g_got_ip))) valence::hubRadioLinkLost();
         const unsigned int_free = unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
         const unsigned int_max = unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
         const unsigned int_min = unsigned(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));

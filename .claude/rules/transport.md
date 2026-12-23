@@ -112,6 +112,19 @@ server and every session live on the P4 (ruling 2026-09-20,
   `esp_wifi_remote` plus netif plus lwIP connected. The MAC, PHY and packet
   buffers live on the C6. That number is the budget any queue-depth change is
   argued against (`memory-budget.md`).
+- **A refused receive buffer ends the link for good.** esp_hosted's
+  `sdio_read_task` clears the C6's interrupt before it asks for a contiguous
+  internal block of up to about 28 KB, so on a refusal it waits for an
+  interrupt that never comes. `hostedAlloc()` (`main.cpp`) falls back to
+  PSRAM; never remove it, and never size the internal heap as if it were not
+  needed (bd val-fxcb) [verified 2026-12-23 -- core dump of the blocked task;
+  RPC flood plus load, 4 of 6 runs locked up without it, 0 of 6 with it].
+- **No periodic IPC to lwIP's task from the hub task.** With a dead C6 the
+  send queue fills and `tcpip_thread` blocks for good; an `esp_netif_*` call
+  that is an IPC to it then starves the hub's watchdog before the radio watch
+  (`LinkMode.h` `RadioWatch`) can brake. A socket send is the same wait and
+  has no such guard [verified 2026-12-23 --
+  core dump, `esp_netif_get_handle_from_ifkey()` under `refreshEndpoint()`].
 
 ## A second protocol terminator: none here
 

@@ -119,9 +119,10 @@ uint8_t hubPairLook();
 // 5 s liveness loop, a task with nothing to starve.
 void hubSetLinkRssi(int8_t rssi);
 
-// Any task, any time (esp_hosted's transport-failure event): the SDIO link to
-// the C6 is dead. The hub task brakes motion to rest, then restarts without
-// GOODBYEs (they would go out over the dead link). Never latches ESTOP.
+// Any task, any time (esp_hosted's transport-failure event, main.cpp's radio
+// watch): the C6 is dead or no longer answers. The hub task brakes motion to
+// rest, then restarts without GOODBYEs (they would go out over the dead link).
+// Never latches ESTOP.
 void hubRadioLinkLost();
 
 namespace selfcheck { struct LedgerBoot; }

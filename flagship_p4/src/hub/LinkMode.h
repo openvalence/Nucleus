@@ -2,7 +2,8 @@
 
 // LinkMode -- how this boot reaches clients (SPEC §13.1's two routes, §13.4.1
 // config mode), what the BLE advertisement says, when the hub's own policy
-// wants a reboot, and what a single press of PAIR means
+// wants a reboot, when a silent C6 counts as dead, and what a single press of
+// PAIR means
 // Constraints:
 // - Hardware-free; suite test_config_mode. The hub task owns the one Policy.
 // - THE ROUTE IS DECIDED ONCE, BEFORE THE RADIOS START (decideBoot()), and
@@ -155,6 +156,31 @@ private:
     uint32_t _nowMs = 0;
     uint32_t _motionMs = 0;   // the last tick motion ran, 0 for never
 };
+
+// ---- the radio watch --------------------------------------------------------
+
+// The C6 can stop answering while SDIO writes to it still succeed, so
+// esp_hosted never reports a transport failure and the station still reads
+// joined (bd val-fxcb). A round is one pass of app_main's liveness loop, 5 s
+// plus the RPC timeout of a silent C6.
+inline constexpr uint8_t kSilentRounds = 3;
+
+// One task's. A round with no network joined counts as answered: a lost
+// network is not a dead radio.
+class RadioWatch {
+public:
+    // True once the C6 has been silent for kSilentRounds rounds in a row.
+    constexpr bool round(bool answered) {
+        if (answered) _silent = 0;
+        else if (_silent < kSilentRounds) ++_silent;
+        return _silent == kSilentRounds;
+    }
+
+private:
+    uint8_t _silent = 0;
+};
+
+// ---- the PAIR press ---------------------------------------------------------
 
 // What one press of PAIR does (RFC-114 item 4; SPEC §12.3 for config mode).
 enum class PressAct : uint8_t {
