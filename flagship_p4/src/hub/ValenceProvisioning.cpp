@@ -260,7 +260,7 @@ void BoardStation::load() {
     if (haveList && _mine.decode(blob)) {
         GLOGI(kTag, "saved networks: %u of %u", unsigned(_mine.count()), unsigned(_mine.capacity()));
     } else {
-        const char* from = haveLegacy ? "the provisioned network" : "secrets.h";
+        const char* from = haveLegacy ? "the provisioned network" : "the built-in network";
         std::optional<std::pair<std::string_view, std::string_view>> provisioned;
         if (haveLegacy)
             provisioned.emplace(std::string_view(reinterpret_cast<const char*>(legacy.ssid), legacy.ssidLen),
@@ -271,7 +271,7 @@ void BoardStation::load() {
             const bool saved = saveBlob(kNvsNets, blob, haveLegacy);
             GLOGI(kTag, "saved networks: migrated %s into slot 0%s", from, saved ? "" : " (not yet written)");
         } else {
-            GLOGW(kTag, "saved networks: none, and %s is not a valid network", from);
+            GLOGW(kTag, "no valid saved network: add one in Phosphor");
         }
     }
     net::wipeBytes(blob.data(), blob.size());

@@ -2,20 +2,23 @@
 
 Newest first. Each entry has two parts: what you will notice, and what changed in the code. Release images are published as prereleases on the web flasher (https://openvalence.org/flash/); versions are the `FIRMWARE_VERSION` builds (`flagship_p4/src/hub/valence_config.h`), with `-p4hub` on release images and `-p4hub-bench` on bench images.
 
-## Unreleased
+## 0.1.91 (2026-12-23)
 
 ### For users
 
+- **A new board opens setup at once.** Earlier release images carried a placeholder network, "your-ssid". A new board saved it as its first network, tried to join it for 60 seconds, then restarted into setup. If the saved list still shows "your-ssid", remove it: in Phosphor, open the Wi-Fi card and select Advanced.
 - **A restart for the radio module no longer hangs.** When the radio module (Wi-Fi and Bluetooth) stops responding, the machine brakes to rest, then restarts. Before, that restart hung for about 5 seconds until the watchdog forced a reset.
-- **The paired-device count is right after a restart.** The machine reported 0 paired devices after every restart until its list changed, so Phosphor showed the list as empty. With a full list, approving a new device then failed with only "BUSY". The saved list itself was not lost.
+- **The paired-device count is right after a restart.** The machine reported 0 paired devices after every restart until its list changed, so Phosphor showed the list as empty. A full list also looked empty, so its "BUSY" refusal of a new device had no visible cause. The saved list itself was not lost.
 - **An unhomed machine moves only to home.** Jog, RETURN and override are refused with "not homed: home first" until a home cycle completes, and every start is unhomed. Phosphor grays those controls with "Home first". If the machine loses its home under override, override clears once motor power is back and PAUSE holds.
 - **Bench images boot unhomed.** Home the bench machine after every boot, as a release machine. Before, a bench image reported itself homed at boot.
 - **Streamed position samples play as one smooth pass.** In a 50 Hz test, speed peaked at over twice the sender's. A run of two or more samples now takes at least two sample periods, so the motion follows the sender's speed and runs about one sample period later.
+- **A streamed stroke that slows down keeps slowing down.** Its speed could dip between two points, then rise again. A segment slower than both its neighbors still keeps its dip.
 - **A firmware crash is kept for later.** The crash record is saved to flash and survives a restart. It needs one USB flash to add the storage for it; an update over the network keeps working without it.
-- **A machine in config mode now says why it stopped.** Config mode serves the device log, so Phosphor shows the E-stop cause (and later join and radio lines) in setup, and a client that connects after the fault still gets the last 32 lines.
+- **A machine in config mode now sends its log.** A connected client gets the last 32 lines, the E-stop cause included. Phosphor does not show that log in setup yet.
 
 ### Technical
 
+- `secrets.example.h`, the template every release image is built from, holds empty Wi-Fi strings, so `firstBootList()` returns an empty list and `decideBoot()` takes `config_policy` on the first boot (val-o9cd). Before, the placeholder pair passed `checkCredentials()`: `haveCredentials` was true, and the boot waited out `kJoinWindowMs`. The log line for an empty list reads "no valid saved network: add one in Phosphor". `test_valence_device` VD-NET-3 checks the template file itself. FIRMWARE_VERSION 0.1.91.
 - `rebootNow()` unregisters IDF's `esp_wifi_stop` shutdown hook when the C6 link is dead: `esp_restart()` ran it on the hub task, an RPC to the C6 whose reply timeout (`DEFAULT_RPC_RSP_TIMEOUT`, 5 s) equals the task watchdog's window; esp_hosted's own restart drops it the same way (val-fxcb). Bench P4, C6 held in reset at rest: reset=TASK-WDT without it, reset=software with it. FIRMWARE_VERSION 0.1.90.
 - `valence.pin` 5b2514d -> e41b62e: the hub republishes `paired-devices-roster` (0x000D) when the ledger generation moved since the last publish, so the ledger `TrustStore` loads after construction reaches the retained STATE (Valence rfc-hgon; test M4B-50). No catalog bytes. FIRMWARE_VERSION 0.1.89.
 - `isProvisioningEntry()` (`ValenceCatalog.h`) adds the log channel 0x0008, iff the full catalog declares it (val-qunh; Valence RFC-126, LANDED 93ce817). The entry is the full catalog's, byte for byte. Provisioning catalog 3,460 B -> 3,542 B (+82 B), etag `91af17263bd1d716` -> `2445f0032ef46900` (T11: catalog membership is wire bytes). The full catalog and its etag do not move. Test: `test_valence_device` VD-PROV-LOG.

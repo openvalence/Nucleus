@@ -56,6 +56,7 @@
 
 #include "../../../flagship_p4/src/hub/ValenceDevice.cpp"
 #include "../../../flagship_p4/src/patterns/advanced/AdvancedPattern.cpp"
+#include "../../../flagship_p4/src/secrets.example.h"
 
 using namespace valence;
 
@@ -3519,6 +3520,8 @@ TEST_CASE("VD-NET-3: the join rule and first-boot migration") {
     CHECK(fromSecrets.ssid(0) == "compiled");
     CHECK(fromSecrets.passphrase(0) == "compiled passphrase");
     CHECK(firstBootList(std::nullopt, "your-ssid", "short").count() == 0);
+    // A release image is built from the template: it seeds no network (bd val-o9cd).
+    CHECK(firstBootList(std::nullopt, SECRET_WIFI_SSID, SECRET_WIFI_PASSWORD).count() == 0);
 }
 
 // ---- write tiers (SPEC 12.2, operator ruling 2026-10-15) ----------------------

@@ -1,7 +1,9 @@
 // secrets.example.h -- copy to secrets.h (gitignored) and fill in
 #pragma once
-#define SECRET_WIFI_SSID     "your-ssid"
-#define SECRET_WIFI_PASSWORD "your-password"
+// The network a board without a saved list joins on first boot. Both stay ""
+// in a release image: a new board then opens setup at once.
+#define SECRET_WIFI_SSID     ""
+#define SECRET_WIFI_PASSWORD ""
 // The BENCH image's OTA key (flagship_p4_bench only; the release image
 // compiles no key and takes a PAIR double press instead, ValenceOta.h).
 // Compared constant-time against the X-OTA-Token header; a LAN host that has
